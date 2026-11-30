@@ -280,6 +280,52 @@ describe("chat commands", () => {
 		expect(sessionsTitled(rows, "")).toHaveLength(4);
 	});
 
+	test("a person closing a chat also closes the stopped chats on its agent session", async () => {
+		const runtime = createTestRuntime({
+			harnesses: new Map([
+				[
+					FAKE_HARNESS,
+					() =>
+						new FakeHarness({
+							start: [
+								{
+									kind: "session",
+									session: { status: "idle", harnessSessionId: "agent-1" },
+								},
+							],
+							turns: [],
+						}),
+				],
+			]),
+		});
+		const resume = async (scopeId: string) => {
+			const { sessionId } = runtime.commands.createSession({
+				commandId: randomUUID(),
+				scopeId,
+				harness: FAKE_HARNESS,
+				cwd: "/tmp/workspace",
+				resume: { harnessSessionId: "agent-1" },
+			});
+			await waitFor(
+				() => runtime.sessions.get(sessionId)?.harnessSessionId === "agent-1",
+			);
+			return sessionId;
+		};
+		const older = await resume("workspace-1");
+		await runtime.live.dispose(older);
+		const otherScope = await resume("workspace-2");
+		const current = await resume("workspace-1");
+
+		await runtime.commands.closeSession({
+			sessionId: current,
+			userClosed: true,
+		});
+
+		expect(runtime.sessions.get(older)?.closedByUser).toBe(true);
+		expect(runtime.sessions.get(otherScope)?.closedByUser).toBe(false);
+		await runtime.dispose();
+	});
+
 	test("listSessions reports which sessions are live and their terminal", async () => {
 		const { runtime } = newRuntime();
 		const withTerminal = runtime.commands.createSession({

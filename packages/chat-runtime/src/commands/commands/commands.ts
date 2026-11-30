@@ -484,9 +484,26 @@ export function createCommands(options: CommandsOptions): ChatCommands {
 			);
 	};
 
-	const closeChat = async (
+	/** Other chats of the scope on the same agent session that no agent runs for. */
+	const idleSiblings = (sessionId: string): string[] => {
+		const row = options.sessions.get(sessionId);
+		if (!row?.harnessSessionId) return [];
+		return options.sessions
+			.listByScope(row.scopeId)
+			.filter(
+				(other) =>
+					other.sessionId !== sessionId &&
+					!other.closedByUser &&
+					other.harness === row.harness &&
+					other.harnessSessionId === row.harnessSessionId &&
+					!running(other.sessionId),
+			)
+			.map((other) => other.sessionId);
+	};
+
+	const closeOneChat = async (
 		sessionId: string,
-		{ userClosed = false } = {},
+		userClosed: boolean,
 	): Promise<void> => {
 		const firstClose =
 			options.live.get(sessionId) !== null ||
@@ -502,6 +519,17 @@ export function createCommands(options: CommandsOptions): ChatCommands {
 		} finally {
 			if (firstClose) options.journal.announce(sessionId);
 		}
+	};
+
+	const closeChat = async (
+		sessionId: string,
+		{ userClosed = false } = {},
+	): Promise<void> => {
+		const siblings = userClosed ? idleSiblings(sessionId) : [];
+		await Promise.all([
+			closeOneChat(sessionId, userClosed),
+			...siblings.map((sibling) => closeOneChat(sibling, true)),
+		]);
 	};
 
 	const retireStopped = (
