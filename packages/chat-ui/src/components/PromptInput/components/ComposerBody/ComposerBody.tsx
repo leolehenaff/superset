@@ -16,6 +16,7 @@ import { LexicalTypeaheadMenuPlugin } from "@lexical/react/LexicalTypeaheadMenuP
 import { $getNearestNodeOfType, IS_APPLE } from "@lexical/utils";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isLargePaste, normalizePastedText } from "@superset/chat/core";
+import { SpinningIcon } from "@superset/ui/atoms/SpinningIcon";
 import { getClipboardFiles } from "@superset/ui/lib/clipboard-files";
 import { cn } from "@superset/ui/utils";
 import {
@@ -196,6 +197,8 @@ export type ComposerBodyProps = Required<
 		| "onSubmit"
 		| "onStop"
 		| "stopOnEscape"
+		| "steerByDefault"
+		| "onEmptyModifierSubmit"
 		| "onAttachmentClick"
 		| "chipForPaste"
 		| "localFiles"
@@ -203,6 +206,7 @@ export type ComposerBodyProps = Required<
 		| "allowEmptySubmit"
 		| "disabled"
 		| "pending"
+		| "uploading"
 		| "autoFocus"
 		| "history"
 	>;
@@ -259,6 +263,8 @@ export function ComposerBody({
 	onSubmit,
 	onStop,
 	stopOnEscape = true,
+	steerByDefault = false,
+	onEmptyModifierSubmit,
 	onAttachmentClick,
 	chipForPaste,
 	localFiles,
@@ -266,6 +272,7 @@ export function ComposerBody({
 	allowEmptySubmit,
 	disabled,
 	pending,
+	uploading,
 	autoFocus,
 	history,
 }: ComposerBodyProps) {
@@ -280,6 +287,22 @@ export function ComposerBody({
 	const [attachments, setAttachments] = useState<PromptInputAttachment[]>([]);
 	const attachmentsRef = useRef(attachments);
 	attachmentsRef.current = attachments;
+	const awaitingUploads = attachments.some((attachment) =>
+		uploading?.has(attachment.file),
+	);
+	const [quotes, setQuotes] = useState<string[]>([]);
+	const quotesRef = useRef(quotes);
+	quotesRef.current = quotes;
+	const addQuotes = useCallback((incoming: readonly string[] | undefined) => {
+		if (!incoming?.length) return;
+		setQuotes((previous) => [
+			...previous,
+			...incoming.filter(
+				(quote, index) =>
+					!previous.includes(quote) && incoming.indexOf(quote) === index,
+			),
+		]);
+	}, []);
 	const usedDictationRef = useRef(false);
 	const addAttachments = useCallback(
 		(incoming: readonly Omit<PromptInputAttachment, "previewUrl">[]) => {
@@ -304,6 +327,7 @@ export function ComposerBody({
 			restoreDraft(restored: ComposerDraft) {
 				editor.update(() => $appendDraftSegments(restored.segments));
 				addAttachments(restored.attachments);
+				addQuotes(restored.quotes);
 				if (restored.usedDictation) usedDictationRef.current = true;
 				editor.focus();
 			},
@@ -312,7 +336,8 @@ export function ComposerBody({
 					editor
 						.getEditorState()
 						.read(() => $getRoot().getTextContent().trim() === "") &&
-					attachmentsRef.current.length === 0
+					attachmentsRef.current.length === 0 &&
+					quotesRef.current.length === 0
 				);
 			},
 			addFiles(files: File[]) {
@@ -321,6 +346,10 @@ export function ComposerBody({
 			},
 			insertChip(chip: ComposerChip) {
 				insertChip(editor, chip);
+			},
+			addQuote(text: string) {
+				addQuotes([text]);
+				focusAtEnd();
 			},
 			openFileDialog() {
 				fileInputRef.current?.click();
@@ -340,7 +369,7 @@ export function ComposerBody({
 				editor.blur();
 			},
 		}),
-		[addAttachments, editor, focusAtEnd],
+		[addAttachments, addQuotes, editor, focusAtEnd],
 	);
 	const [isEmpty, setIsEmpty] = useState(true);
 	const [dragging, setDragging] = useState(false);
@@ -367,22 +396,28 @@ export function ComposerBody({
 		attachments,
 		onStop,
 		stopOnEscape,
+		steerByDefault,
+		onEmptyModifierSubmit,
 		onSubmit,
 		status,
 		allowEmptySubmit,
 		disabled,
 		pending,
+		awaitingUploads,
 		history,
 	});
 	stateRef.current = {
 		attachments,
 		onStop,
 		stopOnEscape,
+		steerByDefault,
+		onEmptyModifierSubmit,
 		onSubmit,
 		status,
 		allowEmptySubmit,
 		disabled,
 		pending,
+		awaitingUploads,
 		history,
 	};
 	const historyNavigationRef = useRef<{
@@ -402,8 +437,9 @@ export function ComposerBody({
 			});
 		}
 		addAttachments(draft.attachments);
+		addQuotes(draft.quotes);
 		if (draft.usedDictation) usedDictationRef.current = true;
-	}, [addAttachments, draft, editor]);
+	}, [addAttachments, addQuotes, draft, editor]);
 
 	useEffect(
 		() =>
@@ -411,6 +447,9 @@ export function ComposerBody({
 				onDraftChangeRef.current?.({
 					segments: draftOf(editorState),
 					attachments: attachmentsRef.current,
+					...(quotesRef.current.length > 0
+						? { quotes: quotesRef.current }
+						: {}),
 					...(usedDictationRef.current ? { usedDictation: true } : {}),
 				});
 			}),
@@ -420,9 +459,10 @@ export function ComposerBody({
 		onDraftChangeRef.current?.({
 			segments: draftOf(editor.getEditorState()),
 			attachments,
+			...(quotes.length > 0 ? { quotes } : {}),
 			...(usedDictationRef.current ? { usedDictation: true } : {}),
 		});
-	}, [attachments, editor]);
+	}, [attachments, quotes, editor]);
 
 	const addFiles = (files: FileList | File[]) => {
 		const incoming = Array.from(files);
@@ -638,8 +678,14 @@ export function ComposerBody({
 		if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
 	};
 
-	const submit = ({ steer = false }: { steer?: boolean } = {}) => {
-		if (stateRef.current.disabled || stateRef.current.pending) return;
+	const submit = ({ modifier = false }: { modifier?: boolean } = {}) => {
+		const steer = modifier !== stateRef.current.steerByDefault;
+		if (
+			stateRef.current.disabled ||
+			stateRef.current.pending ||
+			stateRef.current.awaitingUploads
+		)
+			return;
 		const editorState = editor.getEditorState();
 		const { mentions, text } = editorState.read(() => ({
 			mentions: $collectChips(),
@@ -648,7 +694,14 @@ export function ComposerBody({
 		const segments = draftOf(editorState);
 		const sent = stateRef.current.attachments;
 		const files = sent.map((attachment) => attachment.file);
-		if (!text && files.length === 0 && !stateRef.current.allowEmptySubmit) {
+		const quoted = quotesRef.current;
+		if (
+			!text &&
+			files.length === 0 &&
+			quoted.length === 0 &&
+			!stateRef.current.allowEmptySubmit
+		) {
+			if (modifier) stateRef.current.onEmptyModifierSubmit?.();
 			return;
 		}
 		if (
@@ -656,10 +709,12 @@ export function ComposerBody({
 				text,
 				files,
 				mentions,
+				quotes: quoted,
 				steer,
 				draft: {
 					segments,
 					attachments: sent,
+					...(quoted.length > 0 ? { quotes: quoted } : {}),
 					...(usedDictationRef.current ? { usedDictation: true } : {}),
 				},
 			}) === false
@@ -672,6 +727,7 @@ export function ComposerBody({
 			for (const attachment of previous) releaseAttachment(attachment);
 			return [];
 		});
+		setQuotes([]);
 		setPanel(null);
 	};
 	const submitRef = useRef(submit);
@@ -721,9 +777,9 @@ export function ComposerBody({
 					editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
 					return true;
 				}
-				const steer = Boolean(event?.metaKey || event?.ctrlKey);
+				const modifier = Boolean(event?.metaKey || event?.ctrlKey);
 				event?.preventDefault();
-				submitRef.current({ steer });
+				submitRef.current({ modifier });
 				return true;
 			},
 			COMMAND_PRIORITY_LOW,
@@ -1061,7 +1117,9 @@ export function ComposerBody({
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, []);
 
-	const canSend = allowEmptySubmit || !isEmpty || attachments.length > 0;
+	const hasCards = attachments.length > 0 || quotes.length > 0;
+	const canSend = allowEmptySubmit || !isEmpty || hasCards;
+	const sendBlocked = !canSend || disabled || pending || awaitingUploads;
 
 	useEffect(() => {
 		if (autoFocus) focusAtEnd();
@@ -1090,7 +1148,7 @@ export function ComposerBody({
 				contentEditable={
 					<ContentEditable
 						className={cn(
-							"prompt-input-editor",
+							"prompt-input-editor ph-no-capture",
 							inline && "prompt-input-editor-inline",
 						)}
 						spellCheck={false}
@@ -1145,6 +1203,7 @@ export function ComposerBody({
 					return shown && menuSlot
 						? createPortal(
 								<MentionMenu
+									activeDescendantOwner={editor.getRootElement()}
 									sections={typeaheadSections}
 									selectedIndex={selectedIndex}
 									onHighlight={setHighlightedIndex}
@@ -1221,6 +1280,7 @@ export function ComposerBody({
 					return shown
 						? createPortal(
 								<CommandMenu
+									activeDescendantOwner={editor.getRootElement()}
 									commands={rankedCommands}
 									selectedIndex={selectedIndex}
 									onHighlight={setHighlightedIndex}
@@ -1361,19 +1421,23 @@ export function ComposerBody({
 					aria-label={
 						status === "ready"
 							? t({ message: "Send message" })
-							: t({ message: "Queue message" })
+							: steerByDefault
+								? t({ message: "Steer message" })
+								: t({ message: "Queue message" })
 					}
 					title={
 						(status === "streaming" && onStop) || status === "background"
-							? t({ message: "Queue; ⌘↩ to steer the running turn" })
+							? steerByDefault
+								? t({ message: "Steer the running turn; ⌘↩ to queue" })
+								: t({ message: "Queue; ⌘↩ to steer the running turn" })
 							: undefined
 					}
-					disabled={!canSend || disabled || pending}
+					disabled={sendBlocked}
 					onClick={() => submit()}
 					className={
-						!canSend || disabled || pending
+						sendBlocked
 							? buttons.inactiveSend
-							: inline && isEmpty && attachments.length === 0
+							: inline && isEmpty && !hasCards
 								? buttons.filled
 								: cn(
 										buttons.base,
@@ -1382,7 +1446,10 @@ export function ComposerBody({
 					}
 				>
 					{pending ? (
-						<LoaderCircleIcon className="size-4 animate-spin" />
+						<SpinningIcon
+							icon={LoaderCircleIcon}
+							className="size-4 animate-spin"
+						/>
 					) : (
 						<ArrowUpIcon className="size-4" />
 					)}
@@ -1526,8 +1593,16 @@ export function ComposerBody({
 						<Trans>Drop to attach</Trans>
 					</span>
 				</div>
+				<output className="sr-only">
+					{awaitingUploads ? t({ message: "Uploading…" }) : ""}
+				</output>
 				<AttachmentPills
 					attachments={attachments}
+					uploading={uploading}
+					quotes={quotes}
+					onRemoveQuote={(quote) =>
+						setQuotes((previous) => previous.filter((entry) => entry !== quote))
+					}
 					onAttachmentClick={onAttachmentClick}
 					onReveal={
 						localFiles

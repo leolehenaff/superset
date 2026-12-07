@@ -1,4 +1,11 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test";
+import {
+	beforeAll,
+	describe,
+	expect,
+	mock,
+	setSystemTime,
+	test,
+} from "bun:test";
 import type { CloudUsage } from "@superset/auth/billing";
 import {
 	ADA,
@@ -34,6 +41,7 @@ const CLOUD_USAGE: CloudUsage = {
 	autoTopup: null,
 	pack: null,
 	overagePerGbHour: 0.06,
+	boughtPerGbHour: null,
 	resetsAt: "2026-12-01T00:00:00.000Z",
 };
 
@@ -465,11 +473,21 @@ test("with the flag off the usage pages are FORBIDDEN and billing is not read", 
 });
 
 test("with the flag off Billing still reads the open period and its allowance", async () => {
-	const [open] = (await caller(MAYA, { enabled: false }).periods.list({}))
-		.items;
+	const [open] = (
+		await caller(MAYA, { enabled: false }).periods.list({ limit: 1 })
+	).items;
 	expect(open?.closed).toBe(false);
 	expect(open?.allowance).toMatchObject({ includedGbHours: 20 });
 	expect(open?.metrics.gbHours).toBe(34);
+});
+
+test("with the flag off the usage pages' period list is FORBIDDEN, so released desktop gates leave the page", async () => {
+	const off = caller(MAYA, { enabled: false });
+	for (const input of [{ limit: 24 }, {}]) {
+		await expect(off.periods.list(input)).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+	}
 });
 
 test("periods run from the open one back to the one the organization was created in", async () => {
@@ -508,6 +526,8 @@ test("with billing off there are no periods and no prices", async () => {
 		items: [],
 		nextCursor: null,
 		ratePerGbHour: null,
+		boughtPerGbHour: null,
+		unlimited: false,
 	});
 	await expect(
 		owner.usage.query({ range: { period: "current" } }),
@@ -610,6 +630,30 @@ test("a billing value cached before the credit, seat and limit fields says not_r
 	);
 });
 
+test("a custom-priced organization's dollars use its own prices", async () => {
+	const owner = caller(MAYA, {
+		readCloudUsage: async () => ({
+			...CLOUD_USAGE,
+			overagePerGbHour: 0.03,
+			boughtPerGbHour: 0.04,
+			pack: { gbMinutes: 60, price: 0.04 },
+		}),
+	});
+	const { items, ratePerGbHour, boughtPerGbHour } = await owner.periods.list(
+		{},
+	);
+	expect({ ratePerGbHour, boughtPerGbHour }).toEqual({
+		ratePerGbHour: 0.03,
+		boughtPerGbHour: 0.04,
+	});
+	expect(items[0]?.allowance).toMatchObject({
+		includedUsd: 0.6,
+		overageUsd: 0.42,
+	});
+	const usage = await owner.usage.query({ range: NOVEMBER });
+	expect(usage.total.usageUsd).toBeCloseTo(1.02);
+});
+
 describe("the list rate", () => {
 	const LIST_RATE = 0.06;
 
@@ -696,4 +740,46 @@ test("an organization billed on the 31st sees its period start on the 31st", asy
 	await expect(
 		owner.usage.query({ range: { period: "2026-10-31" } }),
 	).resolves.toBeDefined();
+});
+
+test("an unlimited plan has monthly periods from its subscription's start and no price; a plan with an allowance and no rate is not unlimited", async () => {
+	setSystemTime(new Date("2026-12-05T10:00:00.000Z"));
+	try {
+		const unlimited = caller(MAYA, {
+			tier: "enterprise",
+			startedAt: "2026-11-22T23:40:49.885Z",
+			readCloudUsage: async () => ({
+				...CLOUD_USAGE,
+				includedGbMinutes: null,
+				overageGbMinutes: 0,
+				overagePerGbHour: null,
+				resetsAt: null,
+			}),
+		});
+		const periods = await unlimited.periods.list({});
+		expect(periods).toMatchObject({ ratePerGbHour: null, unlimited: true });
+		expect(periods.items[0]).toMatchObject({
+			id: "2026-11-22",
+			start: new Date("2026-11-22T23:40:49.885Z"),
+			end: new Date("2026-12-22T23:40:49.885Z"),
+			closed: false,
+			allowance: null,
+			unavailable: [],
+		});
+		const usage = await unlimited.usage.query({
+			range: { period: "current" },
+			groupBy: "billingDay",
+		});
+		expect(usage.total).toMatchObject({ gbHours: 0, usageUsd: null });
+
+		const unpriced = caller(MAYA, {
+			readCloudUsage: async () => ({ ...CLOUD_USAGE, overagePerGbHour: null }),
+		});
+		expect(await unpriced.periods.list({})).toMatchObject({
+			ratePerGbHour: null,
+			unlimited: false,
+		});
+	} finally {
+		setSystemTime();
+	}
 });

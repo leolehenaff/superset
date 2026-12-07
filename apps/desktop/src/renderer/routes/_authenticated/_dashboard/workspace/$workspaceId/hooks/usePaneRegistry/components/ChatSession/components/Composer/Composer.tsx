@@ -1,4 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { withQuotedReplies } from "@superset/chat/core";
 import type {
 	AvailableCommand,
 	SessionConfigOption,
@@ -36,6 +37,7 @@ import {
 import { useIsDarkTheme } from "renderer/assets/app-icons/preset-icons";
 import { PluginIcon } from "renderer/components/PluginIcon";
 import { env } from "renderer/env.renderer";
+import { useChatSendMode } from "renderer/hooks/useChatSendMode";
 import { formatHotkeyDisplay, PLATFORM, useHotkey } from "renderer/hotkeys";
 import { FileIcon } from "renderer/lib/fileIcons";
 import { AgentComposer } from "renderer/routes/_authenticated/components/AgentComposer";
@@ -67,7 +69,6 @@ import { mcpContextLine } from "../../utils/mcpServerChips";
 import { elementsForChips } from "../../utils/messageElements";
 import { AccountLimitNotice } from "./components/AccountLimitNotice";
 import { ContextWindowRing } from "./components/ContextWindowRing";
-import { EnvironmentSetupNotice } from "./components/EnvironmentSetupNotice";
 import { FILE_SEARCH_LIMIT } from "./constants";
 import { useAppCommands } from "./hooks/useAppCommands";
 import {
@@ -80,6 +81,7 @@ import { useLinkChips } from "./hooks/useLinkChips";
 import { useMcpServerPicker } from "./hooks/useMcpServerPicker";
 import { useStatusDialog } from "./hooks/useStatusDialog";
 import { useUploadAttachments } from "./hooks/useUploadAttachments";
+import { isUnclaimedEscape } from "./utils/isUnclaimedEscape";
 
 export type SubagentBlock = "agent" | "ended" | "stopped" | "failed" | "host";
 
@@ -92,8 +94,9 @@ export type ComposerTarget = {
 
 export type ComposerHandle = Pick<
 	PromptInputHandle,
-	"restoreDraft" | "addFiles" | "focus"
+	"restoreDraft" | "addFiles" | "addQuote" | "focus"
 > & {
+	insertPrompt: (prompt: string) => void;
 	returnFocus: (recallHistory?: boolean) => void;
 	openModelPicker: () => void;
 };
@@ -134,6 +137,8 @@ export type ComposerProps = {
 	onDraftBlocked?: (draft: ComposerDraft) => void;
 	escapeGoesBack?: boolean;
 	onEnterDrawer?: (options: { actionableOnly: boolean }) => boolean;
+	/** Steers the first queued prompt into the running turn. */
+	onSteerQueued?: () => void;
 	sessionUsage?: SessionUsage | null;
 	turnRunning?: boolean;
 	/** A prompt is on its way: Stop shows, disabled until there is a turn to stop. */
@@ -203,6 +208,7 @@ export const Composer = memo(function Composer({
 	isActive,
 	onCancelTurn,
 	onEnterDrawer,
+	onSteerQueued,
 	onFork,
 	onNewChat,
 	onOpenFind,
@@ -243,9 +249,20 @@ export const Composer = memo(function Composer({
 			[workspace?.projectId, hostUrl],
 		),
 	);
-	const uploadAttachments = useUploadAttachments(workspaceId);
+	const {
+		send: uploadAttachments,
+		trackAttached,
+		uploading,
+	} = useUploadAttachments(workspaceId);
 	const { storedDraft, onDraftChange, clearDraft, takeDraft } =
 		useComposerDraft(draftKey, draftPersisted);
+	const changeDraft = useCallback(
+		(draft: ComposerDraft) => {
+			onDraftChange(draft);
+			trackAttached(draft.attachments.map((attachment) => attachment.file));
+		},
+		[onDraftChange, trackAttached],
+	);
 	const [editorResets, setEditorResets] = useState(0);
 	const blockedDraftSink = useRef(onDraftBlocked);
 	useLayoutEffect(() => {
@@ -259,6 +276,7 @@ export const Composer = memo(function Composer({
 		setEditorResets((count) => count + 1);
 	}, [readOnly, takeDraft, onDraftBlocked]);
 	const promptInputRef = useRef<PromptInputHandle>(null);
+	const steerByDefault = useChatSendMode() === "steer";
 	const focusInput = useCallback(() => {
 		if (!readOnly) promptInputRef.current?.focus();
 	}, [readOnly]);
@@ -272,7 +290,11 @@ export const Composer = memo(function Composer({
 		recallHistory,
 	});
 	const { returnFocus } = drawerEntry;
-	const mcpPicker = useMcpServerPicker({ workspaceId, presetId });
+	const mcpPicker = useMcpServerPicker({
+		workspaceId,
+		presetId,
+		sessionId,
+	});
 	const [modelPickerOpen, setModelPickerOpen] = useState(false);
 	const changeModelPickerOpen = useCallback(
 		(open: boolean) => {
@@ -287,6 +309,20 @@ export const Composer = memo(function Composer({
 			restoreDraft: (draft: ComposerDraft) =>
 				promptInputRef.current?.restoreDraft(draft),
 			addFiles: (files: File[]) => promptInputRef.current?.addFiles(files),
+			addQuote: (text: string) => promptInputRef.current?.addQuote(text),
+			insertPrompt: (prompt: string) => {
+				const input = promptInputRef.current;
+				if (!input) return;
+				input.restoreDraft({
+					segments: [
+						{
+							type: "text",
+							text: input.isEmpty() ? prompt : `\n\n${prompt}`,
+						},
+					],
+					attachments: [],
+				});
+			},
 			focus: focusInput,
 			returnFocus,
 			openModelPicker: () => changeModelPickerOpen(true),
@@ -336,6 +372,11 @@ export const Composer = memo(function Composer({
 	useEffect(() => {
 		if (!isActive || readOnly) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (isUnclaimedEscape(event)) {
+				event.preventDefault();
+				promptInputRef.current?.focus();
+				return;
+			}
 			if (event.key !== "/" || event.defaultPrevented) return;
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
 			if (event.isComposing || event.getModifierState("AltGraph")) return;
@@ -559,6 +600,7 @@ export const Composer = memo(function Composer({
 			text: string,
 			files: File[],
 			mentions: ComposerChip[],
+			quotes: string[],
 			steer: boolean,
 			draft: ComposerDraft,
 		) => {
@@ -580,7 +622,12 @@ export const Composer = memo(function Composer({
 			}
 			const { tags, parts } = upload;
 			const message = text.trim();
-			const elements = elementsForChips(message, mentions);
+			const quoted = withQuotedReplies(quotes, message);
+			const elements = elementsForChips(
+				message,
+				mentions,
+				quoted.slice(0, quoted.length - message.length),
+			);
 			const mcpContext = mcpContextLine(
 				mentions.flatMap((chip) => mcpPicker.serverNameOf(chip) ?? []),
 			);
@@ -589,7 +636,7 @@ export const Composer = memo(function Composer({
 				env.NEXT_PUBLIC_WEB_URL,
 				otherHostOf,
 			);
-			const body = [message, ...tags].filter(Boolean).join("\n");
+			const body = [quoted, ...tags].filter(Boolean).join("\n");
 			onSend(
 				[
 					...(body || parts.length === 0
@@ -623,9 +670,20 @@ export const Composer = memo(function Composer({
 	);
 
 	const handleSubmit = useCallback(
-		({ text, files, mentions, steer, draft }: PromptInputSubmitPayload) => {
-			if (blocked || (text.trim() === "" && files.length === 0)) return false;
-			const typed = runTyped(text, files.length > 0);
+		({
+			text,
+			files,
+			mentions,
+			quotes,
+			steer,
+			draft,
+		}: PromptInputSubmitPayload) => {
+			if (
+				blocked ||
+				(text.trim() === "" && files.length === 0 && quotes.length === 0)
+			)
+				return false;
+			const typed = runTyped(text, files.length > 0 || quotes.length > 0);
 			if (typed === "ran") return;
 			if (typed === "kept") return false;
 			const name = LEADING_COMMAND.exec(text.trim())?.[1];
@@ -638,21 +696,19 @@ export const Composer = memo(function Composer({
 				toast.error(t({ message: `Unknown command /${name}` }));
 				return false;
 			}
-			return send(text, files, mentions, steer, draft);
+			// The agent runs a command only when the prompt starts with it.
+			if (
+				name &&
+				quotes.length > 0 &&
+				availableCommands.some((command) => command.name === name)
+			) {
+				toast.error(t({ message: `/${name} doesn't take quotes` }));
+				return false;
+			}
+			return send(text, files, mentions, quotes, steer, draft);
 		},
 		[availableCommands, blocked, runTyped, send, t, target],
 	);
-
-	const insertSetupPrompt = useCallback((prompt: string) => {
-		const input = promptInputRef.current;
-		if (!input) return;
-		input.restoreDraft({
-			segments: [
-				{ type: "text", text: input.isEmpty() ? prompt : `\n\n${prompt}` },
-			],
-			attachments: [],
-		});
-	}, []);
 
 	return (
 		<div
@@ -670,13 +726,6 @@ export const Composer = memo(function Composer({
 					workspaceId={workspaceId}
 				/>
 			)}
-			{!target && (
-				<EnvironmentSetupNotice
-					className={CHAT_COLUMN_CLASSNAME}
-					workspaceId={workspaceId}
-					onSetUp={insertSetupPrompt}
-				/>
-			)}
 			<div className={cn(readOnly && "opacity-50")} inert={readOnly}>
 				<AgentComposer
 					className={CHAT_COLUMN_CLASSNAME}
@@ -687,14 +736,14 @@ export const Composer = memo(function Composer({
 					history={history}
 					key={`${draftKey}#${editorResets}`}
 					mentionProviders={mentionProviders}
-					onDraftChange={onDraftChange}
+					onDraftChange={changeDraft}
 					onStop={stop}
 					onSubmit={handleSubmit}
 					ref={promptInputRef}
 					placeholder={
 						target
 							? (target.disabledReason ?? t({ message: `Message ${name}…` }))
-							: awaitingBackground
+							: awaitingBackground && !steerByDefault
 								? t({
 										message: `Queue a message · ${SEND_NOW_KEYS} to send now`,
 									})
@@ -711,6 +760,9 @@ export const Composer = memo(function Composer({
 								: "ready"
 					}
 					stopOnEscape={!escapeGoesBack}
+					steerByDefault={steerByDefault}
+					onEmptyModifierSubmit={onSteerQueued}
+					uploading={uploading}
 					toolbar={
 						target ? (
 							<span className="flex h-6 min-w-0 max-w-48 items-center rounded-md border border-border/60 px-2 font-sans text-foreground/70 text-xs">

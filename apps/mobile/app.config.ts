@@ -64,7 +64,7 @@ export default ({ config }: ConfigContext) => ({
 	locales: Object.fromEntries(
 		SUPPORTED_LOCALES.map((locale) => [locale, `./locales/${locale}.json`]),
 	),
-	version: "1.2.2",
+	version: "1.2.3",
 	orientation: "portrait",
 	icon: "./assets/icon.png",
 	userInterfaceStyle: "dark",
@@ -198,7 +198,7 @@ export default ({ config }: ConfigContext) => ({
 		["expo-notifications", { enableBackgroundRemoteNotifications: false }],
 		// The composer is built on Liquid Glass, which silently no-ops before
 		// iOS 26 — an iOS 26 floor means one visual language instead of a glass
-		// path plus a solid fallback. See plans/20260821-native-composer.md.
+		// path plus a solid fallback.
 		[
 			"expo-build-properties",
 			{

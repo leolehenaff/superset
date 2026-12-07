@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import * as Sentry from "@sentry/node";
-import { hostSentryOptions } from "../../sentry";
+import { hostSentryOptions, logBoxEvent } from "../../sentry";
 import { setManagedEnv } from "../sandbox-managed-env";
 import { caught } from "./box-log-filter";
 
@@ -13,6 +13,7 @@ const VALUES = {
 	DB_PASSWORD: 'p@ss"w\\rd/2024+x=y&z-long1',
 };
 const HOST_SECRET = "hs_6c1f0b9e2d8a4f7e93b5c0d1a2e3f4b5";
+const OTLP_URL = "https://k7f3q9x2m4p8w1z6.intake.sazabi.invalid";
 const HEX = VALUES.LINEAR_CLIENT_SECRET;
 const PW = VALUES.DB_PASSWORD;
 
@@ -48,8 +49,10 @@ before(async () => {
 	const options = hostSentryOptions(
 		{
 			HOST_SERVICE_SENTRY_DSN: "https://publickey@o0.ingest.sentry.io/0",
+			HOST_SERVICE_SAZABI_OTLP_URL: OTLP_URL,
 			SUPERSET_HOST_RUN_MODE: "sandbox",
 			SUPERSET_SANDBOX_BOX_LOGS: "1",
+			SUPERSET_SANDBOX_WORKSPACE_ID: "ws-1",
 			HOST_SERVICE_SECRET: HOST_SECRET,
 		},
 		"org",
@@ -89,6 +92,11 @@ const stderrError = (stderr: string) =>
 	Object.assign(new Error("git failed"), { stderr });
 
 const PROBES: Array<[string, () => void, string[]?]> = [
+	[
+		"the OTLP intake host as a parameter",
+		() => console.log("[sandbox] intake:", new URL(OTLP_URL).host),
+		[new URL(OTLP_URL).host],
+	],
 	[
 		"a string rejection passed through caught",
 		() =>
@@ -220,6 +228,22 @@ describe("box log probes, under Node through the Sentry SDK's own console format
 		);
 		for (const record of out) {
 			assert.ok("sentry.sdk.name" in (record.attributes as object));
+		}
+	});
+
+	it("adds the workspace and organization after the filter, to lines and box events alike", async () => {
+		const out = await sent(() => {
+			console.log("[sandbox] launched (agent, workspace):", "claude", "ws-1");
+			logBoxEvent("hook.finished", { "hook.exit": 0, ms: 1 });
+		});
+		assert.equal(out.length, 2);
+		for (const record of out) {
+			const attributes = record.attributes as Record<
+				string,
+				{ value: unknown }
+			>;
+			assert.equal(attributes["cloud_workspace.id"]?.value, "ws-1");
+			assert.equal(attributes["organization.id"]?.value, "org");
 		}
 	});
 

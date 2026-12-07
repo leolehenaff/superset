@@ -37,15 +37,17 @@ export function AgentMessageRow({
 		// Actions stay out of the way until the message is pointed at, and stay
 		// reachable by keyboard regardless.
 		<div className="group/message flex flex-col gap-1">
-			<MarkdownView
-				className="text-[15px] text-foreground leading-7 [&_:is(h1,h2,h3)]:flex [&_:is(h1,h2,h3)]:items-center [&_:is(h1,h2,h3)]:gap-2 [&_:is(h1,h2,h3)]:before:h-4 [&_:is(h1,h2,h3)]:before:w-1 [&_:is(h1,h2,h3)]:before:shrink-0 [&_:is(h1,h2,h3)]:before:rounded-sm [&_:is(h1,h2,h3)]:before:bg-linear-to-b [&_:is(h1,h2,h3)]:before:from-[#d97757] [&_:is(h1,h2,h3)]:before:to-[#b9567f] [&_li]:marker:text-[#d97757]"
-				fading={fading}
-				final={!streaming && !paced.revealing}
-				findItemId={item.id}
-				pageCards
-				pagesShownEarlier={pagesShownEarlier}
-				text={paced.text}
-			/>
+			<div className="min-w-0" data-reply-id={item.id}>
+				<MarkdownView
+					className="text-[15px] text-foreground leading-7 [&_:is(h1,h2,h3)]:flex [&_:is(h1,h2,h3)]:items-center [&_:is(h1,h2,h3)]:gap-2 [&_:is(h1,h2,h3)]:before:h-4 [&_:is(h1,h2,h3)]:before:w-1 [&_:is(h1,h2,h3)]:before:shrink-0 [&_:is(h1,h2,h3)]:before:rounded-sm [&_:is(h1,h2,h3)]:before:bg-linear-to-b [&_:is(h1,h2,h3)]:before:from-[#d97757] [&_:is(h1,h2,h3)]:before:to-[#b9567f] [&_li]:marker:text-[#d97757]"
+					fading={fading}
+					final={!streaming && !paced.revealing}
+					findItemId={item.id}
+					pageCards
+					pagesShownEarlier={pagesShownEarlier}
+					text={paced.text}
+				/>
+			</div>
 			{images.length > 0 && <AttachmentRail className="mt-1" images={images} />}
 			{lastReply && !streaming && (
 				<ReplyFooter

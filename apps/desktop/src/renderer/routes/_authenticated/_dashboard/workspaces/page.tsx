@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import { isTrueSearchParam } from "renderer/routes/_authenticated/_dashboard/utils/isTrueSearchParam";
 import { WorkspacesBoard } from "./components/WorkspacesBoard";
 import { WorkspacesHeader } from "./components/WorkspacesHeader";
 import {
@@ -69,7 +70,7 @@ export const Route = createFileRoute("/_authenticated/_dashboard/workspaces/")({
 		group: parseGroupBy(search.group),
 		order: parseOrderBy(search.order),
 		tab: typeof search.tab === "string" && search.tab ? search.tab : undefined,
-		archived: search.archived === true ? true : undefined,
+		archived: isTrueSearchParam(search.archived) ? true : undefined,
 	}),
 });
 

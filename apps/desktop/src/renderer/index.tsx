@@ -20,7 +20,6 @@ import { sweepDeadPersistedKeys } from "./lib/persisted-keys";
 import { persistentHistory } from "./lib/persistent-hash-history";
 import { posthog } from "./lib/posthog";
 import { pruneExpiredTerminalState } from "./lib/terminal/terminal-buffer-gc";
-import { throttleLoopingAnimations } from "./lib/throttleLoopingAnimations";
 import { electronQueryClient } from "./providers/ElectronTRPCProvider";
 import { NotFound } from "./routes/not-found";
 import { routeTree } from "./routeTree.gen";
@@ -34,7 +33,6 @@ pruneExpiredTerminalState();
 // Keys from removed features otherwise live on user profiles forever.
 sweepDeadPersistedKeys();
 trackOpenOverlays();
-throttleLoopingAnimations();
 
 const router = createRouter({
 	routeTree,
@@ -61,6 +59,7 @@ const handleDeepLink = (path: string) => {
 const ipcRenderer = window.ipcRenderer as typeof window.ipcRenderer | undefined;
 if (ipcRenderer) {
 	ipcRenderer.on("deep-link-navigate", handleDeepLink);
+	ipcRenderer.send("deep-link-ready");
 } else {
 	reportBootError(
 		"Renderer preload not available (window.ipcRenderer missing)",

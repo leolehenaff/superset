@@ -102,7 +102,7 @@ export const chatMarkdownComponents = {
 	// A task item wears its checkbox where the marker would be.
 	li: styled(
 		"li",
-		"mb-1 [&.task-list-item]:list-none [&.task-list-item_input]:-ml-5 [&.task-list-item_input]:mr-[7px] [&.task-list-item_input]:accent-foreground",
+		"mb-1 [&.task-list-item]:list-none [&.task-list-item_input]:-ml-5 [&.task-list-item_input]:mr-[7px] [&.task-list-item_input]:accent-foreground [&.task-list-item_input]:dark:scheme-dark",
 	),
 	a: Link,
 	inlineCode: styled(
@@ -123,6 +123,7 @@ export const chatMarkdownComponents = {
 // The default placeholder href is blocked by Streamdown's URL filter, which
 // shows a half-written link as "label [blocked]" until its URL closes.
 const REMEND_OPTIONS = { linkMode: "text-only" } as const;
+const LINK_SAFETY = { enabled: false };
 
 /** For the root that opens a message: nothing above it to make room for. */
 export const chatMarkdownFirstBlock = "[&>:first-child]:pt-0";
@@ -178,11 +179,14 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		// The elements carry their own bottom margins, so Streamdown's
 		// `space-y-4` between root children goes.
 		<Streamdown
-			animated={animated ? WORD_FADE : undefined}
+			// Without `animated`, Streamdown moves every block update into a
+			// transition, even the no-op one on mount: two extra commits per
+			// block. The animation runs only while `isAnimating`, so none plays.
+			animated={animated ? WORD_FADE : !fenceOpen}
 			className={cn("space-y-0 break-words", className)}
 			isAnimating={animated || fenceOpen}
 			components={merged}
-			linkSafety={{ enabled: false }}
+			linkSafety={LINK_SAFETY}
 			mode="streaming"
 			parseIncompleteMarkdown={!complete}
 			remarkPlugins={mergedRemarkPlugins}

@@ -174,4 +174,23 @@ export const cloudPeriodsOutputSchema = z.object({
 	nextCursor: z.iso.date().nullable(),
 	/** The organization's price of one GB-hour; null when it is not known, and then no amount has a price. */
 	ratePerGbHour: z.number().nullable(),
+	/** What the organization paid for one GB-hour of the credit it bought; null with none bought. */
+	boughtPerGbHour: z.number().nullable(),
+	/** The plan gives unlimited GB-minutes: Autumn allows no price on it, so no amount has a price. */
+	unlimited: z.boolean(),
 });
+
+/** `billing.creditQuote`: what a typed dollar amount buys. */
+export const creditQuoteSchema = z
+	.object({
+		purchaseUsd: z
+			.number()
+			.nullable()
+			.describe(
+				"What buying this amount charges: whole pack units, never more than the amount. Null outside the purchase minimum and maximum.",
+			),
+	})
+	.nullable()
+	.describe("Null when the plan sells no credits.");
+
+export type CreditQuote = z.infer<typeof creditQuoteSchema>;
