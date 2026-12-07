@@ -1,4 +1,5 @@
 import { acpHarnessForPreset } from "@superset/chat/core";
+import { SpinningIcon } from "@superset/ui/atoms/SpinningIcon";
 import { Button } from "@superset/ui/button";
 import {
 	Command,
@@ -460,7 +461,10 @@ export function NewAgentForm({ onDone }: NewAgentFormProps) {
 					disabled={launch.isPending || !selectedAgentId}
 				>
 					{launch.isPending ? (
-						<LuLoaderCircle className="size-3.5 animate-spin" />
+						<SpinningIcon
+							icon={LuLoaderCircle}
+							className="size-3.5 animate-spin"
+						/>
 					) : (
 						<LuPlay className="size-3 fill-current" />
 					)}
