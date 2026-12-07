@@ -46,12 +46,38 @@ const FRAME_STRIPS = {
 	compact: buildFrameStrip(GRID.compact.columns),
 } as const;
 
+function buildStillMask(columns: number) {
+	const frameSize = columns * CELL_PX + (columns - 1) * GAP_PX;
+	const step = CELL_PX + GAP_PX;
+	const rects: string[] = [];
+	for (let row = 0; row < columns; row++) {
+		for (let column = 0; column < columns; column++) {
+			rects.push(
+				`<rect x="${column * step}" y="${row * step}" width="${CELL_PX}" height="${CELL_PX}" rx="0.5"/>`,
+			);
+		}
+	}
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${frameSize}" height="${frameSize}">${rects.join("")}</svg>`;
+	return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+const STILL_MASKS = {
+	default: buildStillMask(GRID.default.columns),
+	compact: buildStillMask(GRID.compact.columns),
+} as const;
+
 interface WaveSpinnerProps {
 	className?: string;
 	size?: keyof typeof GRID;
+	/** Shows every cell lit, without motion. */
+	still?: boolean;
 }
 
-export function WaveSpinner({ className, size = "default" }: WaveSpinnerProps) {
+export function WaveSpinner({
+	className,
+	size = "default",
+	still = false,
+}: WaveSpinnerProps) {
 	return (
 		<span
 			aria-hidden="true"
@@ -63,10 +89,17 @@ export function WaveSpinner({ className, size = "default" }: WaveSpinnerProps) {
 			onAnimationIteration={followFramePhase}
 			onAnimationStart={snapStartedAnimationToStepGrid}
 		>
-			<span
-				className="absolute inset-y-0 left-0 w-[2400%] animate-wave-frames bg-current"
-				style={{ maskImage: FRAME_STRIPS[size], maskSize: "100% 100%" }}
-			/>
+			{still ? (
+				<span
+					className="absolute inset-0 bg-current"
+					style={{ maskImage: STILL_MASKS[size], maskSize: "100% 100%" }}
+				/>
+			) : (
+				<span
+					className="absolute inset-y-0 left-0 w-[2400%] animate-wave-frames bg-current"
+					style={{ maskImage: FRAME_STRIPS[size], maskSize: "100% 100%" }}
+				/>
+			)}
 		</span>
 	);
 }
