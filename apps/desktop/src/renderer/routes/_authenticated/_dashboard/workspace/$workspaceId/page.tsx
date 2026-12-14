@@ -22,10 +22,10 @@ import {
 	parseSubagentSearch,
 	readSubagentSearch,
 } from "renderer/routes/_authenticated/_dashboard/utils/workspace-navigation";
+import { useSandboxAccess } from "renderer/routes/_authenticated/providers/SandboxAccessProvider";
 import { getNotificationSourcesForTab } from "renderer/stores/notifications";
 import { useRightPaneAreaEnabled } from "renderer/stores/right-pane-area";
 import { useStore } from "zustand";
-import { usePendingCloudLaunchPane } from "../hooks/usePendingCloudLaunchPane";
 import { useWorkspace } from "../providers/WorkspaceProvider";
 import { AgentEmptyState } from "./components/AgentEmptyState";
 import { ChangesControl } from "./components/ChangesControl";
@@ -60,6 +60,7 @@ import { useCreatePendingMigratedTerminals } from "./hooks/useCreatePendingMigra
 import { useDefaultContextMenuActions } from "./hooks/useDefaultContextMenuActions";
 import { useDefaultPaneActions } from "./hooks/useDefaultPaneActions";
 import { useDiffPaneTarget } from "./hooks/useDiffPaneTarget";
+import { useDirtyTabCloseGuard } from "./hooks/useDirtyTabCloseGuard";
 import { useHostPendingCloudLaunch } from "./hooks/useHostPendingCloudLaunch";
 import { useOpenNewTabWhenRightPaneOpensEmpty } from "./hooks/useOpenNewTabWhenRightPaneOpensEmpty";
 import { usePaneAreaMoveActions } from "./hooks/usePaneAreaMoveActions";
@@ -74,7 +75,6 @@ import { useRightSidebarHotkeys } from "./hooks/useRightSidebarHotkeys";
 import { useRunPendingChatHandoff } from "./hooks/useRunPendingChatHandoff";
 import { useRunWorkspaceCreationPresets } from "./hooks/useRunWorkspaceCreationPresets";
 import { useShellInteractionPassthrough } from "./hooks/useShellInteractionPassthrough";
-import { useTabCloseGuard } from "./hooks/useTabCloseGuard";
 import { useTabSessionNames } from "./hooks/useTabSessionNames";
 import { useTerminalLauncher } from "./hooks/useTerminalLauncher";
 import { useWorkspaceFileNavigation } from "./hooks/useWorkspaceFileNavigation";
@@ -106,7 +106,7 @@ import type { WorkspaceUrlOpenTarget } from "./utils/openUrlInWorkspace";
 const QUICK_OPEN_SEARCH_LIMIT = 50;
 const CENTER_KEPT_TABS = 2;
 
-const relayoutBrowserPanes = () => browserRuntimeRegistry.relayout();
+const browserPaneHold = browserRuntimeRegistry.createHold();
 
 const defaultRightPaneAreaWidth = (containerWidth: number) =>
 	Math.round(containerWidth * 0.4);
@@ -154,17 +154,19 @@ export const Route = createFileRoute(
 
 function WorkspacePage() {
 	const { workspace } = useWorkspace();
-	const pendingCloudLaunch = usePendingCloudLaunchPane(workspace.id);
+	const isCloud = useSandboxAccess().targets.some(
+		(target) => target.workspaceId === workspace.id,
+	);
 	const workspaceStatusQuery = workspaceTrpc.workspace.get.useQuery(
 		{ id: workspace.id },
 		{
-			enabled: !pendingCloudLaunch,
+			enabled: !isCloud,
 			staleTime: 0,
 			refetchOnWindowFocus: true,
 		},
 	);
 
-	if (isWorktreeMissing(workspaceStatusQuery, !!pendingCloudLaunch)) {
+	if (isWorktreeMissing(workspaceStatusQuery, isCloud)) {
 		return (
 			<StateScreenShell>
 				<WorkspaceMissingWorktreeState
@@ -472,6 +474,7 @@ function WorkspaceContent() {
 		launcher,
 		store,
 		linkedStores: linkedPaneStores,
+		revealLinkedStores: openRightSidebar,
 		onOpenSubagent: openSubagentPane,
 		onSearch: handleQuickOpen,
 		rightStore: isRightPaneAreaEnabled ? rightStore : undefined,
@@ -527,9 +530,9 @@ function WorkspaceContent() {
 	});
 
 	const defaultPaneActions = useDefaultPaneActions({ launcher });
-	const onBeforeCloseTab = useTabCloseGuard(store);
-	const onBeforeCloseRightTab = useTabCloseGuard(rightStore);
-	const onBeforeCloseBottomTab = useTabCloseGuard(bottomStore);
+	const onBeforeCloseTab = useDirtyTabCloseGuard(store);
+	const onBeforeCloseRightTab = useDirtyTabCloseGuard(rightStore);
+	const onBeforeCloseBottomTab = useDirtyTabCloseGuard(bottomStore);
 	const activeAreaRef = useRef<PaneArea>("center");
 	const [focusedArea, setFocusedArea] = useState<PaneArea>("center");
 	const isRightAreaFocused =
@@ -715,7 +718,7 @@ function WorkspaceContent() {
 											onWidthChange: setRightSidebarWidth,
 										})}
 								onResizingChange={onSidebarResizeDragging}
-								onLayoutFrame={relayoutBrowserPanes}
+								hold={browserPaneHold}
 								keepMounted={isRightPaneAreaEnabled}
 								side={
 									isRightPaneAreaEnabled ? (

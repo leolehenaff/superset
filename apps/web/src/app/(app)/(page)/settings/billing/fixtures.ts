@@ -8,6 +8,7 @@ import type { AppRouter } from "@superset/trpc";
 import type { inferRouterOutputs } from "@trpc/server";
 import { mocked } from "storybook/test";
 import { STORY_ORGANIZATION_ID, STORY_USER_ID } from "@/lib/storybook/fixtures";
+import { PENDING } from "@/lib/storybook/trpc-react";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 export type ActivePlan = Outputs["billing"]["activePlan"];
@@ -18,7 +19,7 @@ type BillingDetailsData = Outputs["billing"]["details"];
 type Invoices = Outputs["billing"]["invoices"];
 
 const GB_HOUR_PRICE = { amount: 0.06, interval: "month", billingUnits: 60 };
-const GB_HOUR_PACK = { amount: 6, interval: "one_off", billingUnits: 6000 };
+const GB_HOUR_PACK = { amount: 0.06, interval: "one_off", billingUnits: 60 };
 
 function seatLicense(
 	id: string,
@@ -113,11 +114,14 @@ export function answerAutumn(answers: Record<string, unknown>) {
 				path: string,
 			) => Promise<{ data: unknown; error: unknown }>,
 		);
-		$fetch.mockImplementation(async (path) =>
-			path in answers
-				? { data: answers[path], error: null }
-				: { data: null, error: { status: 500, message: "Unavailable" } },
-		);
+		$fetch.mockImplementation((path) => {
+			if (answers[path] === PENDING) return new Promise(() => {});
+			return Promise.resolve(
+				path in answers
+					? { data: answers[path], error: null }
+					: { data: null, error: { status: 500, message: "Unavailable" } },
+			);
+		});
 		return () => {
 			$fetch.mockImplementation(async () => ({ data: null, error: null }));
 		};
@@ -238,6 +242,13 @@ export const TEAM_PLAN = {
 	billingInterval: "month",
 } as ActivePlan;
 
+export const TEAM_YEARLY_PLAN = {
+	...TEAM_PLAN,
+	autumnPlanId: "team_yearly",
+	periodEnd: new Date("2027-11-18T08:00:00.000Z"),
+	billingInterval: "year",
+} as ActivePlan;
+
 export const PRO_PLAN = {
 	...TEAM_PLAN,
 	autumnPlanId: "pro_monthly",
@@ -258,13 +269,16 @@ export const BILLING_CLOUD_USAGE = {
 	resetsAt: PERIOD_END.toISOString(),
 	overagePerGbHour: 0.06,
 	boughtPerGbHour: null,
-	pack: { gbMinutes: 6000, price: 6 },
+	pack: { gbMinutes: 60, price: 0.06 },
 	remainingGbMinutes: 3747.1 * 60,
 	creditsUsd: {
 		allowanceAndCreditsRemainingUsd: 224.83,
 		purchasePresetsUsd: [30, 60, 150, 300],
 		purchaseMinUsd: 6,
 		purchaseMaxUsd: 1800,
+		autoTopupThresholdMinUsd: 0.06,
+		autoTopupThresholdMaxUsd: 6000,
+		autoTopupDefaultUsd: { thresholdUsd: 6, amountUsd: 60 },
 		autoTopup: null,
 	},
 } satisfies BillingCloudUsage;
@@ -334,8 +348,21 @@ export const INVOICES = [
 		isUnpaid: true,
 		amountPaid: 0,
 		amountDue: 12_000,
+		total: 12_000,
 		currency: "usd",
 		hostedInvoiceUrl: "https://example.com/invoice",
 		dueDate: null,
+		isCreditPurchase: false,
+		planName: "Team",
 	},
-] as Invoices;
+] satisfies Invoices;
+
+/** Answers `billing.creditQuote` as the server does for the $0.06 pack of 60 GB-minutes. */
+export function answerCreditQuote(input: unknown) {
+	const { usd } = input as { usd: number };
+	const price = Math.round(Math.floor(usd / 0.06 + 1e-9) * 6) / 100;
+	return {
+		purchaseUsd: price >= 6 && price <= 1800 ? price : null,
+		thresholdUsd: price >= 0.06 && price <= 6000 ? price : null,
+	};
+}

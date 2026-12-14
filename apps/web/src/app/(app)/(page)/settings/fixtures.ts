@@ -332,7 +332,6 @@ export const CLOUD_PERIODS: CloudPeriods = {
 	nextCursor: null,
 	ratePerGbHour: RATE,
 	boughtPerGbHour: null,
-	unlimited: false,
 };
 
 const withOpenAllowance = (
@@ -367,6 +366,13 @@ export const USED_UP_CLOUD_PERIODS = withOpenAllowance(
 	},
 	4800,
 );
+
+/** The open period of an unlimited plan: nothing included or capped, the period's own usage. */
+export const UNLIMITED_CLOUD_PERIODS = withOpenAllowance({
+	includedGbHours: null,
+	includedUsd: null,
+	extraUsageLimit: null,
+});
 
 /** The open period as a member sees it: no allowance. */
 export const MEMBER_CLOUD_PERIODS: CloudPeriods = {

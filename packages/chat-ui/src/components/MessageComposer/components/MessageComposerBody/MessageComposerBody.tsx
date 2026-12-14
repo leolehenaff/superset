@@ -179,7 +179,7 @@ export function MessageComposerBody({
 		mentionProviders,
 		mentionQuery,
 	);
-	const sections = useMentionSources(
+	const { sections, failedProviders } = useMentionSources(
 		activeProviders,
 		mentionQuery != null || browseOpen,
 		mentionQuery ?? "",
@@ -450,7 +450,7 @@ export function MessageComposerBody({
 		// biome-ignore lint/a11y/noStaticElementInteractions: drag-and-drop target; keyboard users attach with the paperclip
 		<div
 			ref={rootRef}
-			className="relative flex flex-col rounded-2xl bg-card ring-1 ring-border transition-shadow focus-within:ring-ring/40"
+			className="relative flex flex-col rounded-2xl bg-card ring-1 ring-border"
 			onDragOver={(event) => {
 				if (allowAttachments && event.dataTransfer.types.includes("Files")) {
 					event.preventDefault();
@@ -509,6 +509,7 @@ export function MessageComposerBody({
 					contentEditable={
 						<ContentEditable
 							className="prompt-input-editor ph-no-capture"
+							aria-label={placeholder}
 							spellCheck
 						/>
 					}
@@ -542,6 +543,7 @@ export function MessageComposerBody({
 									<MentionMenu
 										activeDescendantOwner={editor.getRootElement()}
 										sections={sections}
+										failedProviders={failedProviders}
 										selectedIndex={selectedIndex}
 										onHighlight={setHighlightedIndex}
 										onSelect={(entry) => {

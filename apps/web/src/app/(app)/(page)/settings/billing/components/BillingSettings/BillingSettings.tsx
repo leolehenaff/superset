@@ -1,14 +1,16 @@
 "use client";
 
 import { Trans } from "@lingui/react/macro";
-import {
-	isPaymentFailingStatus,
-	planForInterval,
-	subscriptionIsYearly,
-} from "@superset/shared/billing";
+import { isPaymentFailingStatus, upgradeOffer } from "@superset/shared/billing";
 import { COMPANY } from "@superset/shared/constants";
+import { BillingHeader } from "@superset/ui/billing-header";
 import { Button } from "@superset/ui/button";
 import type { LimitAction } from "@superset/ui/cloud-usage-page";
+import { CurrentPlan } from "@superset/ui/current-plan";
+import { LimitReachedBanner } from "@superset/ui/limit-reached-banner";
+import { PageLink } from "@superset/ui/page-link";
+import { PaymentFailedBanner } from "@superset/ui/payment-failed-banner";
+import { UpgradeCard } from "@superset/ui/upgrade-card";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
@@ -19,7 +21,6 @@ import { PlanChangeDialog } from "../PlanChangeDialog";
 import { RestorePlanButton } from "../RestorePlanButton";
 import { BillingDetails } from "./components/BillingDetails";
 import { CloudUsageCard } from "./components/CloudUsageCard";
-import { LimitReachedBanner } from "./components/LimitReachedBanner";
 import { RecentInvoices } from "./components/RecentInvoices";
 
 interface BillingSettingsProps {
@@ -38,18 +39,19 @@ export function BillingSettings({
 }: BillingSettingsProps) {
 	const {
 		isLoading,
+		loadFailed,
+		retry,
 		activeOrganizationId,
-		organization,
 		isOwner,
+		role,
 		membersQuery,
 		activePlan,
 		plan,
 		catalogQuery,
 		currentFamily,
+		currentPlan,
 		isSwitching,
-		planLabel,
-		planHint,
-		seatHint,
+		nextPlanName,
 	} = useBillingPlan(organizationId);
 	const {
 		upgrade,
@@ -69,81 +71,74 @@ export function BillingSettings({
 	const isPaymentFailing = isPaymentFailingStatus(activePlan?.status);
 	const isSetToCancel =
 		plan === "pro" && Boolean(activePlan?.cancelAt || isSwitching);
-	const upgradeFamily =
+	const offer =
 		plan === "enterprise" || isSetToCancel
-			? undefined
-			: catalogQuery.data?.find(
-					(family) =>
-						family.pack &&
-						family.displayOrder > (currentFamily?.displayOrder ?? -1),
-				);
+			? null
+			: upgradeOffer(catalogQuery.data ?? [], currentFamily, activePlan);
 	const limitAction: LimitAction = usage?.pack
 		? { kind: "buy" }
-		: upgradeFamily
-			? { kind: "upgrade", planName: upgradeFamily.name }
+		: offer
+			? { kind: "upgrade", planName: offer.family.name }
 			: null;
+	const showUpgradeCard = isOwner && !!offer;
+
+	const startUpgrade = async () => {
+		const seats = membersQuery.data?.length;
+		if (!offer || !seats) return;
+		await upgrade({
+			planId: offer.plan.id,
+			planName: offer.family.name,
+			annual: offer.plan.interval === "year",
+			seats,
+		});
+	};
 
 	const handleLimitAction = async () => {
 		if (limitAction?.kind === "buy") {
 			setIsBuyOpen(true);
 			return;
 		}
-		const seats = membersQuery.data?.length;
-		const target =
-			upgradeFamily &&
-			planForInterval(
-				upgradeFamily,
-				(activePlan && subscriptionIsYearly(activePlan)) ?? true,
-			);
-		if (!upgradeFamily || !target || !seats) return;
-		await upgrade({
-			planId: target.id,
-			planName: upgradeFamily.name,
-			annual: target.interval === "year",
-			seats,
-		});
+		await startUpgrade();
 	};
 
-	if (isLoading) {
+	if (loadFailed) {
 		return (
-			<p className="py-16 text-center text-sm text-muted-foreground">
-				<Trans>Loading...</Trans>
-			</p>
+			<div className="mx-auto flex max-w-4xl items-center gap-3 text-sm text-muted-foreground">
+				<Trans>Could not load billing.</Trans>
+				<Button size="sm" variant="outline" onClick={retry}>
+					<Trans>Retry</Trans>
+				</Button>
+			</div>
 		);
 	}
 
+	if (isLoading) {
+		return null;
+	}
+
 	return (
-		<div className="mx-auto max-w-4xl space-y-8">
-			<div>
-				<h2 className="text-xl font-medium">
-					<Trans>Billing</Trans>
-				</h2>
-				{organization && (
-					<p className="mt-1 text-sm text-muted-foreground">
-						{organization.name}
-					</p>
-				)}
-			</div>
+		<div className="mx-auto max-w-4xl space-y-10">
+			<BillingHeader
+				contactLink={
+					<a href={COMPANY.MAIL_TO}>
+						<Trans>Contact us</Trans>
+					</a>
+				}
+				plansLink={
+					<PageLink>
+						<Link href="/settings/billing/plans">
+							<Trans>All plans</Trans>
+						</Link>
+					</PageLink>
+				}
+			/>
 
 			{isPaymentFailing && (
-				<div className="flex flex-col gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between">
-					<p className="text-sm">
-						<Trans>
-							Your last payment failed. Update your payment method to keep Pro.
-						</Trans>
-					</p>
-					{isOwner && (
-						<Button
-							size="sm"
-							variant="outline"
-							className="shrink-0"
-							disabled={isOpeningPortal}
-							onClick={() => openPortal("payment_method_update")}
-						>
-							<Trans>Update payment method</Trans>
-						</Button>
-					)}
-				</div>
+				<PaymentFailedBanner
+					isOwner={isOwner}
+					isOpeningPortal={isOpeningPortal}
+					onUpdatePaymentMethod={() => openPortal("payment_method_update")}
+				/>
 			)}
 
 			{usage?.limitReached && (
@@ -151,59 +146,76 @@ export function BillingSettings({
 					resetsAt={usage.resetsAt}
 					isOwner={isOwner}
 					action={limitAction}
-					isBusy={isUpgrading}
+					isBusy={
+						limitAction?.kind === "upgrade" &&
+						(isUpgrading || membersQuery.isPending)
+					}
 					onAction={handleLimitAction}
 				/>
 			)}
 
-			<div className="flex items-center justify-between gap-8 border-t pt-6">
-				<div className="min-w-0">
-					<div className="text-sm font-medium">
-						<Trans>{planLabel} plan</Trans>
-					</div>
-					{planHint && (
-						<div className="mt-1 text-sm text-muted-foreground">{planHint}</div>
-					)}
-					{seatHint && (
-						<div className="mt-1 text-sm text-muted-foreground">{seatHint}</div>
-					)}
-				</div>
-				<div className="shrink-0">
-					{isSetToCancel
-						? isOwner && (
-								<RestorePlanButton
-									planLabel={isSwitching ? planLabel : null}
-									isRestoring={isRestoring}
-									onRestore={handleRestore}
-								/>
-							)
-						: plan !== "enterprise" && (
-								<Button variant="outline" size="sm" asChild>
-									<Link href="/settings/billing/plans">
-										<Trans>Change plan</Trans>
-									</Link>
-								</Button>
-							)}
-				</div>
-			</div>
+			<CurrentPlan
+				plan={plan}
+				planName={currentFamily?.name}
+				periodEnd={activePlan?.periodEnd}
+				cancelAt={activePlan?.cancelAt}
+				nextPlanName={nextPlanName}
+				switchAt={activePlan?.scheduledAt}
+				catalogPlan={currentPlan}
+				seats={usage?.seats ?? null}
+				members={membersQuery.data?.length ?? null}
+			>
+				{isSetToCancel ? (
+					isOwner && (
+						<RestorePlanButton
+							planLabel={isSwitching ? (currentFamily?.name ?? null) : null}
+							isRestoring={isRestoring}
+							onRestore={handleRestore}
+						/>
+					)
+				) : plan === "enterprise" ? (
+					<Button variant="outline" size="sm" asChild>
+						<a href={COMPANY.MAIL_TO}>
+							<Trans>Contact us</Trans>
+						</a>
+					</Button>
+				) : (
+					!(plan === "free" && showUpgradeCard) && (
+						<Button variant="outline" size="sm" asChild>
+							<Link href="/settings/billing/plans">
+								{plan === "free" ? (
+									<Trans>Upgrade</Trans>
+								) : (
+									<Trans>Change plan</Trans>
+								)}
+							</Link>
+						</Button>
+					)
+				)}
+			</CurrentPlan>
+
+			{showUpgradeCard && offer && (
+				<UpgradeCard
+					offer={offer}
+					currentFamily={currentFamily}
+					isUpgrading={isUpgrading || membersQuery.isPending}
+					onUpgrade={startUpgrade}
+				/>
+			)}
 
 			<CloudUsageCard
 				organizationId={activeOrganizationId ?? null}
 				canBuy={isOwner}
 				isBuyOpen={isBuyOpen}
 				onBuyOpenChange={setIsBuyOpen}
+				onEditPaymentMethod={() => openPortal("payment_method_update")}
 				showUsageLink={cloudUsageEnabled}
 			/>
 
-			{plan === "pro" && isOwner && (
-				<>
-					<BillingDetails
-						onEdit={openPortal}
-						isOpeningPortal={isOpeningPortal}
-					/>
-					<RecentInvoices />
-				</>
+			{isOwner && plan !== "free" && (
+				<BillingDetails onEdit={openPortal} isOpeningPortal={isOpeningPortal} />
 			)}
+			<RecentInvoices showEmpty={role === "owner" || role === "admin"} />
 
 			<PlanChangeDialog
 				change={pendingChange}
@@ -211,16 +223,6 @@ export function BillingSettings({
 				onConfirm={confirmChange}
 				onDismiss={dismissChange}
 			/>
-
-			<p className="border-t pt-6 text-sm text-muted-foreground">
-				<Trans>
-					For questions about billing,{" "}
-					<a href={COMPANY.MAIL_TO} className="text-primary hover:underline">
-						contact us
-					</a>
-					.
-				</Trans>
-			</p>
 		</div>
 	);
 }

@@ -2,12 +2,7 @@
 
 import { useLingui } from "@lingui/react/macro";
 import { authClient } from "@superset/auth/client";
-import { formatDate } from "@superset/i18n/format";
-import {
-	familyForPlan,
-	isPaymentFailingStatus,
-	resolveCurrentPlan,
-} from "@superset/shared/billing";
+import { familyForPlan, resolveCurrentPlan } from "@superset/shared/billing";
 import { toast } from "@superset/ui/sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -54,7 +49,8 @@ export function useBillingPlan(organizationId: string | undefined) {
 		trpc.organization.listMembers.queryOptions({ includeDeactivated: false }),
 	);
 	const members = membersQuery.data;
-	const { data: activePlan } = useQuery(trpc.billing.activePlan.queryOptions());
+	const activePlanQuery = useQuery(trpc.billing.activePlan.queryOptions());
+	const activePlan = activePlanQuery.data;
 
 	const organization = organizations?.find(
 		(candidate) => candidate.id === activeOrganizationId,
@@ -80,57 +76,27 @@ export function useBillingPlan(organizationId: string | undefined) {
 		? (familyForPlan(catalog, activePlan.scheduledPlanId)?.family.name ?? null)
 		: null;
 	const isSwitching = Boolean(nextPlanName && scheduledAt);
-	const currentFamily =
-		plan === "pro"
-			? (familyForPlan(catalog, activePlan?.autumnPlanId)?.family ?? null)
-			: null;
-	const periodEnd = activePlan?.periodEnd;
-	const isPaymentFailing = isPaymentFailingStatus(activePlan?.status);
-
-	const planLabel = currentFamily
-		? currentFamily.name
-		: {
-				free: t({ message: "Free" }),
-				pro: t({ message: "Pro" }),
-				enterprise: t({ message: "Enterprise" }),
-			}[plan];
-
-	const planHint =
-		plan === "enterprise"
-			? t({ message: "Managed by your organization admin." })
-			: isSwitching && scheduledAt
-				? t({
-						message: `Switches to ${nextPlanName} on ${formatDate(scheduledAt)}.`,
-					})
-				: cancelAt
-					? t({
-							message: `Cancels ${formatDate(cancelAt)} — downgrades to Free at the end of the billing period.`,
-						})
-					: plan === "pro" && periodEnd
-						? t({ message: `Renews ${formatDate(periodEnd)}.` })
-						: null;
-	const seatHint =
-		plan === "pro" && !cancelAt && !isPaymentFailing && periodEnd
-			? t({
-					message: `Seats removed mid-cycle stay active until ${formatDate(periodEnd)}.`,
-				})
-			: null;
+	const current =
+		plan === "pro" ? familyForPlan(catalog, activePlan?.autumnPlanId) : null;
+	const currentFamily = current?.family ?? null;
 
 	return {
 		isLoading:
 			sessionPending || switchingOrganization || activePlan === undefined,
+		loadFailed: activePlanQuery.isError && activePlan === undefined,
+		retry: () => activePlanQuery.refetch(),
 		activeOrganizationId,
 		organization,
 		isOwner,
+		role: currentMember?.role ?? null,
 		membersQuery,
 		activePlan,
 		plan,
 		catalogQuery,
 		currentFamily,
+		currentPlan: current?.plan ?? null,
 		cancelAt,
 		isSwitching,
-		planLabel,
-		planHint,
-		seatHint,
+		nextPlanName,
 	};
 }

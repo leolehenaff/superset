@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { StoryElectronTrpcProvider } from "renderer/lib/storybook/StoryElectronTrpcProvider";
+import { stopsAnimationUnderReducedMotion } from "renderer/lib/storybook/stopsAnimationUnderReducedMotion";
 import { expect, userEvent, within } from "storybook/test";
 import { GitMissingNotice } from "./GitMissingNotice";
 
@@ -64,9 +65,27 @@ export const NeedsCommandLineTools: Story = {
 			canvas.getByText("On a Mac, Git comes with Apple's Command Line Tools."),
 		).toBeVisible();
 		await clickInstall(canvasElement);
+		const install = canvas.getByRole("button", {
+			name: "Install Command Line Tools",
+		});
+		await expect(install).toBeDisabled();
+		await expect(install).toHaveAttribute("aria-busy", "true");
 		await expect(
-			canvas.getByRole("button", { name: "Install Command Line Tools" }),
-		).toBeDisabled();
+			within(install).getByRole("status", { hidden: true }),
+		).toBeInTheDocument();
+	},
+};
+
+export const MountedWhileInstallerOpen: Story = {
+	args: { installerRunning: true },
+	play: async ({ canvasElement }) => {
+		const install = within(canvasElement).getByRole("button", {
+			name: "Install Command Line Tools",
+		});
+		await expect(install).toHaveAttribute("aria-busy", "true");
+		await expect(
+			within(install).getByRole("status", { hidden: true }),
+		).toBeInTheDocument();
 	},
 };
 
@@ -86,9 +105,12 @@ export const InstallerOpen: Story = {
 	play: async ({ canvasElement }) => {
 		await clickInstall(canvasElement);
 		const canvas = within(canvasElement);
-		await expect(
-			await canvas.findByRole("button", { name: "Show Apple's installer" }),
-		).toBeEnabled();
+		const show = await canvas.findByRole("button", {
+			name: "Show Apple's installer",
+		});
+		await expect(show).toBeEnabled();
+		const spinner = within(show).getByRole("status", { hidden: true });
+		await expect(stopsAnimationUnderReducedMotion(spinner)).toBe(true);
 		await expect(
 			canvas.getByText(/In Apple's window, click Install/),
 		).toBeVisible();
@@ -157,6 +179,39 @@ export const InstallerFailed: Story = {
 			await canvas.findByText(
 				"Apple's installer did not open: Can't install the software because it is not currently available from the Software Update server.",
 			),
+		).toBeVisible();
+		await expect(
+			canvas.getByRole("button", { name: "Try again" }),
+		).toBeEnabled();
+	},
+};
+
+/** xcode-select says the tools are installed, but Git is still missing. */
+export const ToolsInstalledGitNotFound: Story = {
+	decorators: [
+		(Story) => (
+			<StoryElectronTrpcProvider
+				answers={{
+					"system.installCommandLineTools": () => ({
+						status: "already-installed",
+					}),
+					"system.detectGit": () => ({ installed: false }),
+				}}
+			>
+				<Story />
+			</StoryElectronTrpcProvider>
+		),
+	],
+	play: async ({ canvasElement }) => {
+		await clickInstall(canvasElement);
+		const canvas = within(canvasElement);
+		await expect(
+			await canvas.findByText(
+				"Apple says the tools are installed, but Paradev can't find Git.",
+			),
+		).toBeVisible();
+		await expect(
+			canvas.getByRole("button", { name: "Other ways to get Git" }),
 		).toBeVisible();
 		await expect(
 			canvas.getByRole("button", { name: "Try again" }),

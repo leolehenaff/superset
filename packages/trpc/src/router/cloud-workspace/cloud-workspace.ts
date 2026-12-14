@@ -67,6 +67,7 @@ import {
 	notFound,
 	visibleTo,
 } from "./access";
+import { cloudActivationTracking } from "./activation";
 import { recordCloudWorkspaceActivity } from "./activity";
 import { archiveCloudWorkspace } from "./archive";
 import { withClientStatus } from "./client-status";
@@ -88,6 +89,7 @@ import { transitionCloudWorkspace } from "./transition";
 import {
 	markSandboxUnavailable,
 	restartCloudWorkspace,
+	type WakeCaller,
 	wakeCloudWorkspace,
 } from "./wake";
 
@@ -96,7 +98,7 @@ const DESCRIPTION_PROMPT = [
 	"what was asked, what is done, what is in progress or blocked, and any open pull requests.",
 	'Read the git log, the diff against the default branch, and `gh pr list --head "$(git branch --show-current)"` to find out; do not change any files.',
 	"Keep it to 2-4 sentences of markdown, and save it by piping it on stdin:",
-	"`superset workspaces description set <<'EOF'` followed by the description and `EOF`.",
+	"`paradev workspaces description set <<'EOF'` followed by the description and `EOF`.",
 ].join(" ");
 
 /**
@@ -144,6 +146,7 @@ async function loadReadyWorkspace(
 async function addressSandbox(
 	row: typeof cloudWorkspaces.$inferSelect,
 	mode: "address" | "wake" | "restart",
+	caller: WakeCaller,
 ): Promise<{
 	hostTarget: string;
 	running: boolean;
@@ -154,10 +157,10 @@ async function addressSandbox(
 	try {
 		if (mode === "address") {
 			const described = await describeSandbox(row.providerSandboxId);
-			const { expiresAt, sessionId } = described;
+			const { expiresAt, sessionId, starting } = described;
 			if (expiresAt) {
 				await recordSandboxAwake(row.id, { expiresAt, sessionId });
-			} else {
+			} else if (!starting) {
 				await recordStopSeen(row, {
 					sessionId: sessionId ?? row.sandboxSessionId,
 				});
@@ -172,8 +175,8 @@ async function addressSandbox(
 		}
 		const woken =
 			mode === "restart"
-				? await restartCloudWorkspace(row)
-				: await wakeCloudWorkspace(row);
+				? await restartCloudWorkspace(row, caller)
+				: await wakeCloudWorkspace(row, { caller });
 		return { ...woken, running: true };
 	} catch (error) {
 		if (
@@ -465,11 +468,23 @@ export const cloudWorkspaceRouter = {
 							.default([]),
 					})
 					.optional(),
+				/** The onboarding modal sent this create when it finished. Analytics only. */
+				fromOnboarding: z.boolean().optional(),
+				/** The code project picked on the client, not the task project. Analytics only. */
+				analyticsProjectId: z.string().min(1).max(200).optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
 			await assertMember(ctx, input.organizationId);
-			await assertCloudAccess(ctx, input.organizationId);
+			const activation = cloudActivationTracking(ctx, {
+				userId: ctx.principal.userId,
+				organizationId: input.organizationId,
+				fromOnboarding: input.fromOnboarding === true,
+				move: !!input.move,
+			});
+			await assertCloudAccess(ctx, input.organizationId).catch(
+				activation.failed,
+			);
 			if (input.move && input.agent) {
 				throw new TRPCError({
 					code: "BAD_REQUEST",
@@ -555,6 +570,10 @@ export const cloudWorkspaceRouter = {
 							},
 						}
 					: {}),
+			}).catch(activation.failed);
+			void activation.created(row, {
+				agent: input.agent ?? null,
+				projectId: input.analyticsProjectId ?? null,
 			});
 			// Shaped like a `list` row: clients seed the list with it.
 			const creator = await db.query.users.findFirst({
@@ -676,6 +695,7 @@ export const cloudWorkspaceRouter = {
 				const address = await addressSandbox(
 					row,
 					input.wake ? "wake" : "address",
+					"cloudWorkspace.access",
 				);
 				const host = await mintSandboxGateAccess({
 					workspaceId: row.id,
@@ -707,7 +727,10 @@ export const cloudWorkspaceRouter = {
 		.input(z.object({ id: z.string().uuid() }))
 		.mutation(async ({ ctx, input }) => {
 			const row = await loadReadyWorkspace(ctx, input.id);
-			const woken = await wakeCloudWorkspace(row, { adoptSignIns: true });
+			const woken = await wakeCloudWorkspace(row, {
+				adoptSignIns: true,
+				caller: "cloudWorkspace.applySignIns",
+			});
 			return { applied: woken !== null };
 		}),
 
@@ -738,7 +761,7 @@ export const cloudWorkspaceRouter = {
 		.input(z.object({ id: z.string().uuid() }))
 		.mutation(async ({ ctx, input }) => {
 			const row = await loadReadyWorkspace(ctx, input.id);
-			await addressSandbox(row, "restart");
+			await addressSandbox(row, "restart", "cloudWorkspace.restart");
 			return { restarted: true };
 		}),
 
@@ -768,13 +791,15 @@ export const cloudWorkspaceRouter = {
 				.returning();
 			nudge(row.organizationId, "cloud_workspaces");
 			const resized = updated ?? { ...row, machineSize: size.name };
-			let box = await addressSandbox(resized, "address");
-			const restarted = box.running;
+			const caller = "cloudWorkspace.setMachineSize";
+			let box = await addressSandbox(resized, "address", caller);
+			const restarted = box.running && box.vcpus !== size.vcpus;
 			if (restarted) {
-				await addressSandbox(resized, "restart");
+				await addressSandbox(resized, "restart", caller);
 				box = await addressSandbox(
 					await loadReadyWorkspace(ctx, input.id),
 					"address",
+					caller,
 				);
 			}
 			return {
@@ -793,7 +818,11 @@ export const cloudWorkspaceRouter = {
 		.input(z.object({ id: z.string().uuid() }))
 		.mutation(async ({ ctx, input }) => {
 			const row = await loadReadyWorkspace(ctx, input.id);
-			const { running } = await addressSandbox(row, "address");
+			const { running } = await addressSandbox(
+				row,
+				"address",
+				"cloudWorkspace.sleep",
+			);
 			if (running) {
 				const stopped = await stopAndSnapshot(row.providerSandboxId, {
 					waitForSnapshot: !row.workspaceDrive,
@@ -819,7 +848,7 @@ export const cloudWorkspaceRouter = {
 	 */
 	/**
 	 * Asks an agent in the box to write the workspace's description; it saves it
-	 * with `superset workspaces description set`, which lands as `setDescription`.
+	 * with `paradev workspaces description set`, which lands as `setDescription`.
 	 */
 	generateDescription: personProcedure
 		.input(
@@ -830,7 +859,11 @@ export const cloudWorkspaceRouter = {
 		)
 		.mutation(async ({ ctx, input }) => {
 			const row = await loadReadyWorkspace(ctx, input.id);
-			const address = await addressSandbox(row, "wake");
+			const address = await addressSandbox(
+				row,
+				"wake",
+				"cloudWorkspace.generateDescription",
+			);
 			const host = await mintSandboxGateAccess({
 				workspaceId: row.id,
 				userId: ctx.principal.userId,

@@ -2,7 +2,11 @@ import { randomBytes } from "node:crypto";
 import * as Sentry from "@sentry/core";
 import { db } from "@superset/db/client";
 import type { CloudWorkspaceFailureReason } from "@superset/db/enums";
-import { cloudWorkspaces, environments } from "@superset/db/schema";
+import {
+	cloudWorkspaces,
+	DRIVE_VERSION,
+	environments,
+} from "@superset/db/schema";
 import { cloudUsageRefusalKey } from "@superset/shared/billing";
 import type { CloudAgentLaunch } from "@superset/shared/cloud-agent-launch";
 import { CLOUD_WORKSPACE_FALLBACK_NAME } from "@superset/shared/cloud-workspace-status";
@@ -12,7 +16,6 @@ import { eq } from "drizzle-orm";
 import { controlTags } from "../../lib/control-log";
 import { nudge } from "../../lib/realtime";
 import {
-	agentToolsDrive,
 	bootPhases,
 	buildSandboxClaim,
 	forkWorkspaceDrive,
@@ -22,11 +25,7 @@ import {
 	settleSandbox,
 	stopSandbox,
 } from "../../lib/sandbox";
-import { currentTemplate } from "../../lib/sandbox/environment-build";
-import {
-	OVERLAY_ROOT_REGION,
-	overlayRootEnabled,
-} from "../../lib/sandbox/overlay-root";
+import { newWorkspaceTemplate } from "../../lib/sandbox/environment-build";
 import { failChatMovesTo } from "../chat-move/utils/failChatMovesTo";
 import { queueChatMovesTo } from "../chat-move/utils/queueChatMove";
 import { generateCloudWorkspaceName } from "./generate-name";
@@ -111,40 +110,62 @@ export async function provisionCloudWorkspace(
 	return outcome;
 }
 
+class WorkspaceTemplateMissingError extends Error {
+	constructor(environmentId: string) {
+		super(`environment ${environmentId} has no template for new workspaces`);
+		this.name = "WorkspaceTemplateMissingError";
+	}
+}
+
+/** A drive environment that forks a golden with no template: a workspace from it would have no drive. */
+export async function workspaceTemplateMissing(environment: {
+	id: string;
+	sourceKind: string;
+	version: number;
+}): Promise<boolean> {
+	return (
+		environment.version >= DRIVE_VERSION &&
+		environment.sourceKind === "fork" &&
+		!(await newWorkspaceTemplate(environment.id))
+	);
+}
+
 /** The fork runs while the claim is built; the box must not be made before it ends. */
 async function withDrive<T extends typeof cloudWorkspaces.$inferSelect>(
 	row: T,
 ): Promise<{ row: T; forked: Promise<void> }> {
 	const unchanged = { row, forked: Promise.resolve() };
-	if (!row.workspaceDrive && !(await overlayRootEnabled(row.organizationId))) {
-		return unchanged;
-	}
-	const [template, environment] = await Promise.all([
-		currentTemplate(row.environmentId),
-		db.query.environments.findFirst({
-			columns: { region: true, sourceKind: true },
-			where: eq(environments.id, row.environmentId),
-		}),
-	]);
+	const environment = await db.query.environments.findFirst({
+		columns: { region: true, sourceKind: true, version: true },
+		where: eq(environments.id, row.environmentId),
+	});
 	if (!environment) return unchanged;
-	// An empty drive would drop what a fork environment's golden installed.
-	if (
-		!row.workspaceDrive &&
-		(environment.region !== OVERLAY_ROOT_REGION ||
-			(!template && environment.sourceKind === "fork"))
-	) {
+	if (!row.workspaceDrive && environment.version < DRIVE_VERSION) {
 		return unchanged;
 	}
-	const workspaceDrive =
-		row.workspaceDrive ?? sandboxWorkspaceDrive(row.providerSandboxId);
-	if (!row.workspaceDrive) {
-		await db
-			.update(cloudWorkspaces)
-			.set({ workspaceDrive })
-			.where(eq(cloudWorkspaces.id, row.id));
+	const template = await newWorkspaceTemplate(row.environmentId);
+	if (row.workspaceDrive) {
+		return {
+			row,
+			forked: forkWorkspaceDrive(
+				template,
+				row.workspaceDrive,
+				environment.region,
+			),
+		};
 	}
+	// An empty drive would drop what a fork environment's golden installed.
+	if (!template && environment.sourceKind === "fork") {
+		throw new WorkspaceTemplateMissingError(row.environmentId);
+	}
+	const workspaceDrive = sandboxWorkspaceDrive(row.providerSandboxId);
+	const { version } = environment;
+	await db
+		.update(cloudWorkspaces)
+		.set({ workspaceDrive, version })
+		.where(eq(cloudWorkspaces.id, row.id));
 	return {
-		row: { ...row, workspaceDrive },
+		row: { ...row, workspaceDrive, version },
 		forked: forkWorkspaceDrive(template, workspaceDrive, environment.region),
 	};
 }
@@ -184,8 +205,9 @@ async function provision(
 				() =>
 					buildSandboxClaim({ row, launch: input.launch, withRepoHooks: true }),
 			);
-			const [boot, agentsDrive] = await Promise.allSettled([
-				Sentry.startSpan({ name: "authorize boot", op: "billing" }, () =>
+			({ bootId } = await Sentry.startSpan(
+				{ name: "authorize boot", op: "billing" },
+				() =>
 					authorizeBoot({
 						organizationId: row.organizationId,
 						cloudWorkspaceId: row.id,
@@ -194,13 +216,8 @@ async function provision(
 						origin: "create",
 						traceId: span.spanContext().traceId,
 					}),
-				),
-				agentToolsDrive(built.claim, built.environment.region),
-			]);
-			if (boot.status === "rejected") throw boot.reason;
-			bootId = boot.value.bootId;
-			if (agentsDrive.status === "rejected") throw agentsDrive.reason;
-			return { ...built, agentsDrive: agentsDrive.value };
+			));
+			return built;
 		};
 		// Settle both, so a boot authorized beside a failed fork is still released.
 		const [fork, prepared] = await Promise.allSettled([
@@ -209,13 +226,8 @@ async function provision(
 		]);
 		if (fork.status === "rejected") throw fork.reason;
 		if (prepared.status === "rejected") throw prepared.reason;
-		const {
-			claim,
-			environment,
-			agentCredentialDigest,
-			rulesExpireAt,
-			agentsDrive,
-		} = prepared.value;
+		const { claim, environment, agentCredentialDigest, rulesExpireAt } =
+			prepared.value;
 		if (bootId) span.setAttribute("boot.id", bootId);
 		const sandbox = await Sentry.startSpan(
 			{ name: "create", op: "sandbox" },
@@ -224,7 +236,7 @@ async function provision(
 					name: providerSandboxId,
 					environment,
 					claim,
-					agentsDrive,
+					bootId,
 				}),
 		);
 		// Bound before settle: a backstop rerun after this instance dies must
@@ -285,6 +297,12 @@ async function provision(
 			return "skipped";
 		}
 		nudge(row.organizationId, "cloud_workspaces");
+		await queueChatMovesTo(row.id).catch((error) =>
+			console.error(
+				`[cloud-workspace] could not start the chat moving into ${row.id}`,
+				error,
+			),
+		);
 		await scheduleRulesRefresh(row.id, rulesExpireAt);
 		if (sandbox.expiresAt) {
 			await recordSandboxAwake(row.id, {
@@ -292,12 +310,6 @@ async function provision(
 				sessionId: sandbox.sessionId,
 			});
 		}
-		await queueChatMovesTo(row.id).catch((error) =>
-			console.error(
-				`[cloud-workspace] could not start the chat moving into ${row.id}`,
-				error,
-			),
-		);
 		await recordBootTrace(
 			{ cloudWorkspaceId: row.id, organizationId: row.organizationId, bootId },
 			span,

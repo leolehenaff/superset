@@ -28,6 +28,7 @@ interface Overrides {
 	cloudPrompt?: (typed: string) => string;
 	ignoreDraft?: boolean;
 	cloudAgent?: WorkspaceCreateAgent;
+	fromOnboarding?: boolean;
 }
 
 /**
@@ -187,16 +188,16 @@ export function useSubmitWorkspace(
 								timeoutMs: 2000,
 							})
 						: null;
+					// Linked PR and issue bodies can push this past the create input's
+					// 20,000-character cap.
+					const launchPrompt =
+						(cloudPrompt ?? userPrompt).trim().slice(0, 20_000) || undefined;
 					await createCloudWorkspace(
 						{
 							organizationId: activeOrganizationId,
 							environmentId,
 							name: workspaceName ?? undefined,
-							// Linked PR and issue bodies can push this past the create input's
-							// 20,000-character cap.
-							prompt:
-								(cloudPrompt ?? userPrompt).trim().slice(0, 20_000) ||
-								undefined,
+							prompt: launchPrompt,
 							typedPrompt: userPrompt.trim().slice(0, 20_000) || undefined,
 							taskIds: cloudLinkedIssues
 								.flatMap((issue) =>
@@ -206,6 +207,10 @@ export function useSubmitWorkspace(
 								)
 								.slice(0, 10),
 							branch: draft.baseBranch ?? branchName ?? undefined,
+							...(overrides?.fromOnboarding ? { fromOnboarding: true } : {}),
+							...(projectId && !isSession
+								? { analyticsProjectId: projectId }
+								: {}),
 							...(attachmentIds.length > 0
 								? { attachmentFileIds: attachmentIds }
 								: {}),
@@ -223,7 +228,7 @@ export function useSubmitWorkspace(
 								: {}),
 						},
 						{
-							prompt: userPrompt.trim(),
+							prompt: launchPrompt,
 							modelId: isSelectedAgent ? selectedModel : null,
 							effortId: isSelectedAgent ? selectedEffort : null,
 							modeId: isSelectedAgent ? selectedMode : null,

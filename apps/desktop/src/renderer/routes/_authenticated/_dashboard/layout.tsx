@@ -17,7 +17,6 @@ import {
 import { useHistoryNavigationShortcuts } from "renderer/routes/_authenticated/_dashboard/hooks/useHistoryNavigationShortcuts";
 import { useOpenNewWorkspaceInViewedProject } from "renderer/routes/_authenticated/_dashboard/hooks/useOpenNewWorkspaceInViewedProject";
 import { useResumeMovesToThisComputer } from "renderer/routes/_authenticated/_dashboard/hooks/useResumeMovesToThisComputer";
-import { useChatTabsStore } from "renderer/routes/_authenticated/_dashboard/stores/chatTabsStore";
 import { useCloudSidebarStore } from "renderer/routes/_authenticated/_dashboard/stores/cloudSidebarStore";
 import { useDevSeedSidebar } from "renderer/routes/_authenticated/hooks/useDevSeedSidebar";
 import { useHostWorkspaces } from "renderer/routes/_authenticated/providers/HostWorkspacesProvider";
@@ -34,7 +33,6 @@ import { SessionQuotaBars } from "./agents/components/SessionQuotaBars";
 import { AddRepositoryModals } from "./components/AddRepositoryModals";
 import { AgentsSidebar } from "./components/AgentsSidebar";
 import { AutomationsSidebar } from "./components/AutomationsSidebar";
-import { ChatTabs } from "./components/ChatTabs";
 import { ContentCard } from "./components/ContentCard";
 import { NavigationRail } from "./components/NavigationRail";
 import { RemotePortForwarder } from "./components/RemotePortForwarder";
@@ -51,7 +49,7 @@ export const Route = createFileRoute("/_authenticated/_dashboard")({
 	component: DashboardLayout,
 });
 
-const relayoutBrowserPanes = () => browserRuntimeRegistry.relayout();
+const browserPaneHold = browserRuntimeRegistry.createHold();
 
 function DashboardLayout() {
 	const navigate = useNavigate();
@@ -75,7 +73,6 @@ function DashboardLayout() {
 		const stopAutomationFailuresSync = syncPersistedStoreAcrossWindows(
 			useAutomationFailuresStore,
 		);
-		const stopChatTabsSync = syncPersistedStoreAcrossWindows(useChatTabsStore);
 
 		return () => {
 			stopWorkspaceSidebarSync();
@@ -83,7 +80,6 @@ function DashboardLayout() {
 			stopAgentStateSync();
 			stopCloudSidebarSync();
 			stopAutomationFailuresSync();
-			stopChatTabsSync();
 		};
 	}, []);
 	// Get current workspace from route to pre-select project in new workspace modal
@@ -213,13 +209,12 @@ function DashboardLayout() {
 						<TitleBarSlotsProvider>
 							<div className="flex h-full w-full flex-col overflow-hidden bg-shell-frame">
 								<TitleBar />
-								<ChatTabs />
 								<div className="flex min-h-0 flex-1">
 									<NavigationRail />
 									<WorkspaceSidebarPanel
 										collapsedWidth={0}
 										slides
-										onLayoutFrame={relayoutBrowserPanes}
+										hold={browserPaneHold}
 										className="mb-1.5 h-auto self-stretch rounded-l-[10px] border-y border-l border-r-0 bg-sidebar [--sidebar:var(--shell-sidebar)]"
 									>
 										<DashboardSidebar />

@@ -116,19 +116,30 @@ export const CurrentPlanAction: Story = {
 export const HighlightedPlan: Story = {
 	args: { highlightedFamily: "ultra" },
 	play: async ({ canvasElement }) => {
-		const row = within(canvasElement).getByText("Ultra").closest(".ring-2");
+		const row = within(canvasElement)
+			.getByText("Ultra")
+			.closest(".bg-accent\\/60");
 		await expect(row).toBeVisible();
 	},
 };
 
 export const Busy: Story = {
-	args: { isBusy: true },
+	args: { isBusy: true, pendingFamily: "team" },
 	play: async ({ canvasElement }) => {
-		for (const button of within(canvasElement).getAllByRole("button", {
+		const buttons = within(canvasElement).getAllByRole("button", {
 			name: "Upgrade",
-		})) {
+		});
+		for (const button of buttons) {
 			await expect(button).toBeDisabled();
 		}
+		await expect(
+			buttons.filter((button) => button.getAttribute("aria-busy") === "true"),
+		).toEqual([
+			within(canvasElement)
+				.getByText("Team")
+				.closest(".p-4")
+				?.querySelector("button"),
+		]);
 	},
 };
 

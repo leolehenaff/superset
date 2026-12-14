@@ -77,8 +77,6 @@ export type TurnGroupSectionProps = {
 	isEntryCollapsed: (entryKey: string, defaultCollapsed: boolean) => boolean;
 	onToggleEntry: (entryKey: string, collapsed: boolean) => void;
 	onRespond: (approvalId: string, decision: Decision) => void;
-	onRetryPrompt: (clientId: string) => void;
-	onDiscardPrompt: (clientId: string) => void;
 	onFork?: ((target: ChatForkTarget) => void) | undefined;
 	canForkToWorktree?: boolean;
 	commands?: ReadonlyMap<string, AvailableCommand> | undefined;
@@ -96,10 +94,8 @@ export function TurnGroupSection({
 	commands,
 	lastReply,
 	isEntryCollapsed,
-	onDiscardPrompt,
 	onFork,
 	onRespond,
-	onRetryPrompt,
 	onToggleEntry,
 	row,
 	snapshot,
@@ -155,11 +151,7 @@ export function TurnGroupSection({
 					harness={harness}
 					item={outboxMessage(row.entry)}
 					onRespond={onRespond}
-					pending={{
-						failed: row.entry.state === "failed",
-						onRetry: () => onRetryPrompt(row.entry.clientId),
-						onDiscard: () => onDiscardPrompt(row.entry.clientId),
-					}}
+					pending
 					text=""
 				/>
 			);

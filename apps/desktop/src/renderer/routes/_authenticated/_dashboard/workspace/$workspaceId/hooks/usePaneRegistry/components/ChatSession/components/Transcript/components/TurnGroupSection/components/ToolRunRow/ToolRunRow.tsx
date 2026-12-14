@@ -126,16 +126,14 @@ export const ToolRunRow = memo(function ToolRunRow({
 				</span>
 				{live ? (
 					<Shimmer
-						className="min-w-0 truncate first-letter:uppercase"
+						className="min-w-0 truncate"
 						duration={SUMMARY_SWEEP_SECONDS}
 						variant="text"
 					>
 						{summary}
 					</Shimmer>
 				) : (
-					<span className="min-w-0 flex-1 truncate first-letter:uppercase">
-						{summary}
-					</span>
+					<span className="min-w-0 flex-1 truncate">{summary}</span>
 				)}
 			</CollapsibleTrigger>
 			{current && (

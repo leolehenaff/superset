@@ -505,6 +505,12 @@ export function gbHourPurchase(pack: GbHourPack, gbHours: number): GbHourPack {
 /** The amounts the Buy credits dialog offers, in GB-hours. */
 export const GB_HOUR_PURCHASE_PRESETS = [500, 1000, 2500, 5000];
 
+/** Auto top-up threshold in GB-hours; 0 would never fire. */
+export const AUTO_TOPUP_THRESHOLD = { min: 1, max: 100_000 };
+
+/** What the Auto top-up dialog offers before one is saved, in GB-hours. */
+export const AUTO_TOPUP_DEFAULT = { thresholdGbHours: 100, gbHours: 1000 };
+
 /** Absorbs the float error of a division that should be whole. */
 export const WHOLE_EPSILON = 1e-9;
 
@@ -518,6 +524,19 @@ export function gbHourPurchaseForUsd(
 	if (units < 1) return null;
 	if (gbMinutes < GB_HOUR_PURCHASE.min * 60) return null;
 	if (gbMinutes > GB_HOUR_PURCHASE.max * 60) return null;
+	return { gbMinutes, price: units * pack.price };
+}
+
+/** The threshold a dollar amount sets: whole pack units, never more than the amount; null outside `AUTO_TOPUP_THRESHOLD`. */
+export function autoTopupThresholdForUsd(
+	pack: GbHourPack,
+	usd: number,
+): GbHourPack | null {
+	const units = Math.floor(usd / pack.price + WHOLE_EPSILON);
+	const gbMinutes = units * pack.gbMinutes;
+	if (units < 1) return null;
+	if (gbMinutes < AUTO_TOPUP_THRESHOLD.min * 60) return null;
+	if (gbMinutes > AUTO_TOPUP_THRESHOLD.max * 60) return null;
 	return { gbMinutes, price: units * pack.price };
 }
 
@@ -672,16 +691,33 @@ export function seatPricePerMonth(family: PlanFamily, yearly: boolean): number {
 export function familyForPlan(
 	catalog: PlanFamily[],
 	autumnPlanId: string | null | undefined,
-): { family: PlanFamily; interval: PlanInterval } | null {
+): { family: PlanFamily; interval: PlanInterval; plan: CatalogPlan } | null {
 	for (const family of catalog) {
-		if (family.monthly?.id === autumnPlanId) {
-			return { family, interval: "month" };
-		}
-		if (family.yearly?.id === autumnPlanId) return { family, interval: "year" };
-		const legacy = family.legacy.find((plan) => plan.id === autumnPlanId);
-		if (legacy) return { family, interval: legacy.interval };
+		const plan = [family.monthly, family.yearly, ...family.legacy].find(
+			(candidate) => candidate?.id === autumnPlanId,
+		);
+		if (plan) return { family, interval: plan.interval, plan };
 	}
 	return null;
+}
+
+/** The next family up that sells GB-hour packs, at the interval the subscription bills, yearly with none. */
+export function upgradeOffer(
+	catalog: PlanFamily[],
+	current: PlanFamily | null,
+	subscription: Parameters<typeof subscriptionIsYearly>[0] | null | undefined,
+): { family: PlanFamily; plan: CatalogPlan } | null {
+	const family = catalog.find(
+		(candidate) =>
+			candidate.pack && candidate.displayOrder > (current?.displayOrder ?? -1),
+	);
+	const plan =
+		family &&
+		planForInterval(
+			family,
+			(subscription && subscriptionIsYearly(subscription)) ?? true,
+		);
+	return family && plan ? { family, plan } : null;
 }
 
 export function maxYearlyDiscount(catalog: PlanFamily[]): number {

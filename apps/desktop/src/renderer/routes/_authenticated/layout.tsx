@@ -1,9 +1,4 @@
-import { canUseWASM } from "@pierre/diffs";
-import {
-	type WorkerInitializationRenderOptions,
-	WorkerPoolContextProvider,
-	type WorkerPoolOptions,
-} from "@pierre/diffs/react";
+import { WorkerPoolContextProvider } from "@pierre/diffs/react";
 import { Button } from "@superset/ui/button";
 import { Spinner } from "@superset/ui/spinner";
 import {
@@ -29,7 +24,6 @@ import { electronTrpc } from "renderer/lib/electron-trpc";
 import { reportRendererError } from "renderer/lib/report-renderer-error";
 import { terminalRuntimeRegistry } from "renderer/lib/terminal/terminal-runtime-registry";
 import { navigateToWorkspaceAndThen } from "renderer/routes/_authenticated/_dashboard/utils/workspace-navigation";
-import { ChannelsRealtime } from "renderer/routes/_authenticated/components/ChannelsRealtime";
 import { DaemonAutoUpdateFailureDialog } from "renderer/routes/_authenticated/components/DaemonAutoUpdateFailureDialog";
 import { DiffThemeSync } from "renderer/routes/_authenticated/components/DiffThemeSync";
 import { InterruptedChatsDialog } from "renderer/routes/_authenticated/components/InterruptedChatsDialog";
@@ -55,6 +49,7 @@ import { useForwardedHotkeys } from "renderer/routes/_authenticated/hooks/useFor
 import { useZoomHotkeys } from "renderer/routes/_authenticated/hooks/useZoomHotkeys";
 import { useSettingsStore } from "renderer/stores/settings-state";
 import { MOCK_ORG_ID, NOTIFICATION_EVENTS } from "shared/constants";
+import { ChatsStoreBridge } from "./_dashboard/chats/components/ChatsStoreBridge";
 import { AgentHooks } from "./components/AgentHooks";
 import { DockBadgeController } from "./components/DockBadgeController";
 import { FileAutoSave } from "./components/FileAutoSave";
@@ -66,7 +61,10 @@ import { InviteMemberDialog } from "./components/InviteMemberDialog";
 import { NotificationController } from "./components/NotificationController";
 import { ResizeMachineConfirmDialog } from "./components/ResizeMachineConfirmDialog";
 import { WindowTitle } from "./components/WindowTitle";
-import { createPierreWorker } from "./lib/pierreWorker";
+import {
+	PIERRE_HIGHLIGHTER_OPTIONS,
+	PIERRE_POOL_OPTIONS,
+} from "./lib/pierreWorker";
 import { CollectionsProvider } from "./providers/CollectionsProvider";
 import { HostWorkspacesProvider } from "./providers/HostWorkspacesProvider";
 import { LocalHostServiceProvider } from "./providers/LocalHostServiceProvider";
@@ -84,18 +82,6 @@ const createOrganizationRedirect = (
 const onboardingRedirect = <Redirect to="/onboarding" replace />;
 
 const SESSION_PENDING_TIMEOUT_MS = 15_000;
-
-const HIGHLIGHT_WITH_WASM = canUseWASM();
-const PIERRE_POOL_OPTIONS: WorkerPoolOptions = HIGHLIGHT_WITH_WASM
-	? {
-			workerFactory: createPierreWorker,
-			poolSize: 2,
-			mainThreadMaxCharacters: 200_000,
-		}
-	: { workerFactory: createPierreWorker, poolSize: 8 };
-const PIERRE_HIGHLIGHTER_OPTIONS: WorkerInitializationRenderOptions = {
-	preferredHighlighter: HIGHLIGHT_WITH_WASM ? "highlights" : "shiki-js",
-};
 
 function AuthenticatedLayout() {
 	const {
@@ -302,6 +288,7 @@ function AuthenticatedLayout() {
 									<AgentHooks />
 									<FileMenuListener />
 									<NotificationController />
+									<ChatsStoreBridge />
 									<DockBadgeController />
 									<StarNagObserver />
 									<LeaderboardAutoPublish />
@@ -312,7 +299,6 @@ function AuthenticatedLayout() {
 										</>
 									)}
 									<RealtimeNudges />
-									<ChannelsRealtime />
 									<DaemonAutoUpdateFailureDialog />
 									<InterruptedChatsDialog />
 									<Outlet />

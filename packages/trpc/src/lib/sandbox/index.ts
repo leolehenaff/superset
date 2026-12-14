@@ -26,7 +26,7 @@ export {
 	type ReportSandboxBoxPressureOutcome,
 	reportSandboxBoxPressure,
 } from "./box-pressure";
-export { buildSandboxClaim } from "./claim";
+export { boxVcpus, buildSandboxClaim } from "./claim";
 export { deriveSandboxCredentials } from "./credentials";
 export {
 	listRemoteBranches,
@@ -58,7 +58,6 @@ export {
 } from "./repositories";
 export {
 	type ActiveWorkspaceSandbox,
-	agentToolsDrive,
 	type BoxSession,
 	CloudWorkspaceNotStartedError,
 	deleteDrive,
@@ -69,6 +68,7 @@ export {
 	forkDetachedDrive,
 	forkWorkspaceDrive,
 	HOST_SERVICE_PORT,
+	idleStopAt,
 	keepaliveWindowMs,
 	type ListedSandbox,
 	listActiveWorkspaceSandboxes,
@@ -86,14 +86,18 @@ export {
 	SandboxNotReadyError,
 	SandboxUnavailableError,
 	sandboxExists,
+	sandboxMovedAt,
 	scrubTemplateDrive,
 	sessionEndedAt,
 	settleSandbox,
 	stopAndSnapshot,
 	stopForDriveFork,
+	stopIdleSandbox,
 	stopSandbox,
 	stripWorkspaceIdentity,
+	systemClock,
 	topUpSandboxSession,
+	WAKE_READY_DEADLINE_MS,
 	waitForDriveDetached,
 	wakeSandbox,
 } from "./vercel";

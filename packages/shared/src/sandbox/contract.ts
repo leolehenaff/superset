@@ -62,6 +62,8 @@ export const SANDBOX_PATHS = {
 	/** On an overlay root, the directories of the box's own disk shared read-only into the overlay. */
 	overlayShared: ["/etc/superset", "/etc/codex"],
 	overlayRootCommand: "/usr/local/bin/superset-overlay-root",
+	/** Run as root right before every stop we send: `freeze`, or `thaw` when the stop failed. */
+	quiesceCommand: "/usr/local/bin/superset-quiesce",
 } as const;
 
 /**
@@ -96,6 +98,14 @@ export function sandboxTemplateDrive(
 export const SANDBOX_TEMPLATE_DRIVE_PATTERN =
 	/^tpl-[0-9a-f]{8}-[0-9a-f]{8}-[a-z]+[0-9]+$/;
 
+/** A box with its own drive, or on a template-drive environment, runs the newest bundle, not the environment's. */
+export function runsNewestBundle(
+	workspaceDrive: string | null,
+	sourceRef: string,
+): boolean {
+	return !!workspaceDrive || SANDBOX_TEMPLATE_DRIVE_PATTERN.test(sourceRef);
+}
+
 /** Every port a workspace publishes, and the loopback ones behind them. */
 export const SANDBOX_PORTS = {
 	hostService: 4879,
@@ -129,6 +139,9 @@ export const SANDBOX_DISPLAY = {
 export const SANDBOX_TELEMETRY_KEYS = {
 	cloudWorkspaceId: "cloud_workspace.id",
 	organizationId: "organization.id",
+	bootId: "boot.id",
+	environmentId: "environment.id",
+	buildId: "environment_build.id",
 } as const;
 
 /**
@@ -142,6 +155,8 @@ export const SANDBOX_TAG_KEYS = {
 	environmentId: "environment",
 	buildId: "build",
 	userId: "user",
+	/** On a saved box whose workspace moved to a drive: when, in ms since the epoch. */
+	movedAt: "moved",
 } as const;
 
 /** The values of the `kind` tag. */
@@ -167,6 +182,8 @@ export function sandboxTags(values: SandboxTagValues): Record<string, string> {
 	}
 	return tags;
 }
+
+export const PRODUCTION_SANDBOX_PROJECT_ID = "prj_mvHIiIZ1QUEpBK2cxmL1PCzOYPfb";
 
 /** Where `sync-assets` fetches by hash: `<base>/<sha256><suffix>`. */
 export const SANDBOX_ASSET_BASE_URL = "https://cdn.superset.sh/sandbox";
@@ -208,8 +225,6 @@ export const sandboxIdentitySchema = z.object({
 	HOST_SERVICE_SAZABI_SENTRY_DSN: z.literal(LEGACY_SAZABI_SENTRY_DSN),
 	HOST_SERVICE_SAZABI_OTLP_URL: z.string().url(),
 	HOST_SERVICE_SENTRY_ENVIRONMENT: z.string().optional(),
-	/** host-service sends its box events to Sentry Logs. Absent is off. */
-	SUPERSET_SANDBOX_BOX_LOGS: z.literal("1").optional(),
 	/** The root is an overlay whose upper is on the workspace drive. Absent is off. */
 	SUPERSET_SANDBOX_OVERLAY: z.literal("1").optional(),
 	/** A built-in agent to run once on first boot; see cloud-agent-launch. */

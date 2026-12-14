@@ -398,6 +398,7 @@
 						"customers:read",
 						"customers:write",
 						"features:read",
+						"features:write",
 						"plans:read",
 						"plans:write",
 						"rewards:read",
@@ -406,6 +407,8 @@
 						"balances:write",
 						"billing:read",
 						"billing:write",
+						"migrations:read",
+						"migrations:write",
 						"analytics:read"
 					],
 					"identity": {
@@ -1240,6 +1243,41 @@
 				}
 			]
 		},
+		"axiom_mcp": {
+			"displayName": "Axiom",
+			"icon": "axiom",
+			"category": "Developer tools",
+			"scope": "user",
+			"methods": [
+				{
+					"type": "oauth2",
+					"label": "OAuth 2.0",
+					"client": "dynamic",
+					"authorization_url": "https://mcp.axiom.co/mcp",
+					"scopes": ["openid", "profile", "email", "offline_access"],
+					"identity": {
+						"url": "https://authorization.axiom.co/oauth2/userinfo",
+						"method": "GET",
+						"headers": {
+							"Authorization": "Bearer ${config.access_token}"
+						},
+						"account": {
+							"id": "$.sub",
+							"label": "$.email"
+						},
+						"user": {
+							"id": "$.sub",
+							"label": "$.email"
+						}
+					},
+					"bind": {
+						"headers": {
+							"Authorization": "Bearer ${config.access_token}"
+						}
+					}
+				}
+			]
+		},
 		"traceroot_mcp": {
 			"displayName": "TraceRoot",
 			"icon": "traceroot",
@@ -1355,7 +1393,7 @@
 					"type": "oauth2",
 					"label": "Paradev account",
 					"client": "dynamic",
-					"authorization_url": "https://admin.paradev.com/api/mcp/cloud",
+					"authorization_url": "https://admin.paradev.com/api/mcp",
 					"scopes": ["openid", "email", "profile", "offline_access"],
 					"identity": {
 						"url": "https://api.superset.sh/api/auth/oauth2/userinfo",

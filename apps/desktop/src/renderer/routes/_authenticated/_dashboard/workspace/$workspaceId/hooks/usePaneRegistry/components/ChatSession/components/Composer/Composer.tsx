@@ -69,6 +69,7 @@ import { mcpContextLine } from "../../utils/mcpServerChips";
 import { elementsForChips } from "../../utils/messageElements";
 import { AccountLimitNotice } from "./components/AccountLimitNotice";
 import { ContextWindowRing } from "./components/ContextWindowRing";
+import { PdevUsage } from "./components/PdevUsage";
 import { FILE_SEARCH_LIMIT } from "./constants";
 import { useAppCommands } from "./hooks/useAppCommands";
 import {
@@ -728,7 +729,7 @@ export const Composer = memo(function Composer({
 			)}
 			<div className={cn(readOnly && "opacity-50")} inert={readOnly}>
 				<AgentComposer
-					className={CHAT_COLUMN_CLASSNAME}
+					className={cn(CHAT_COLUMN_CLASSNAME, "relative z-20")}
 					commands={commands}
 					draft={storedDraft}
 					chipForPaste={linkChips.chipForPaste}
@@ -787,7 +788,14 @@ export const Composer = memo(function Composer({
 										usage={sessionUsage}
 										onCompact={canCompact ? compact : undefined}
 										compactDisabled={blocked || turnRunning}
-									/>
+									>
+										{terminalId && (
+											<PdevUsage
+												terminalId={terminalId}
+												workspaceId={workspaceId}
+											/>
+										)}
+									</ContextWindowRing>
 								)}
 								{configOptions && onSetConfigOption && (
 									<ModelPicker
