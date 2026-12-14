@@ -52,7 +52,7 @@ export function useUndoableTerminalClose({
 	workspaceId: string;
 	store: PaneStore;
 	linkedStores?: readonly PaneStore[];
-	revealLinkedStores?: () => void;
+	revealLinkedStores?: (store: PaneStore) => void;
 	onKilled: (terminalId: string) => void;
 }): (pane: Pane<PaneViewerData>, title?: string) => void {
 	const { t } = useLingui();
@@ -185,7 +185,7 @@ export function useUndoableTerminalClose({
 			if (slot) state.insertTab(slot);
 			else state.addTab({ panes: [pane] });
 			if (store !== latest.current.mainStore)
-				latest.current.revealLinkedStores?.();
+				latest.current.revealLinkedStores?.(store);
 		};
 		const { push, remove } = useUndoStack.getState();
 		const closed = createClosedPaneBatches<ClosedTerminal>({

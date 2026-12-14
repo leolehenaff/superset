@@ -467,6 +467,13 @@ function WorkspaceContent() {
 		searchFiles,
 		handleQuickOpenSelectFile,
 	]);
+	const revealLinkedStore = useCallback(
+		(linkedStore: typeof bottomStore) => {
+			if (linkedStore === bottomStore) setTerminalDrawerOpen(true);
+			else openRightSidebar();
+		},
+		[bottomStore, openRightSidebar],
+	);
 	const paneRegistry = usePaneRegistry({
 		onOpenDiff: openDiffPane,
 		onOpenFile: openFilePaneFromTreeClick,
@@ -474,7 +481,7 @@ function WorkspaceContent() {
 		launcher,
 		store,
 		linkedStores: linkedPaneStores,
-		revealLinkedStores: openRightSidebar,
+		revealLinkedStores: revealLinkedStore,
 		onOpenSubagent: openSubagentPane,
 		onSearch: handleQuickOpen,
 		rightStore: isRightPaneAreaEnabled ? rightStore : undefined,
