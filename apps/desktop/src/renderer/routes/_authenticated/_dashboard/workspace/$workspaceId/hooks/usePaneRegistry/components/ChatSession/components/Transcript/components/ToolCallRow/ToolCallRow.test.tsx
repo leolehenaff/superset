@@ -105,13 +105,13 @@ function renderWithPlugin(item: ToolCall, plugin: string, harness?: string) {
 test("an MCP call of an installed plugin shows its icon and the tool name", () => {
 	const view = renderWithPlugin(mcpCall("linear", "list_issues"), "linear");
 	expect(view.container.textContent).toBe("list_issues");
-	expect(view.container.querySelector("svg, img")).not.toBeNull();
+	expect(view.container.querySelector(".rounded-sm")).not.toBeNull();
 });
 
 test("an MCP call of a server no plugin matches keeps its raw title and has no icon", () => {
 	const view = render(<ToolCallRow item={mcpCall("linear", "list_issues")} />);
 	expect(view.container.textContent).toBe("mcp__linear__list_issues");
-	expect(view.container.querySelector("svg, img")).toBeNull();
+	expect(view.container.querySelector(".rounded-sm")).toBeNull();
 });
 
 test("a pdev MCP call to a hyphenated plugin matches it by its underscored name", () => {
@@ -121,7 +121,7 @@ test("a pdev MCP call to a hyphenated plugin matches it by its underscored name"
 		"pdev-acp",
 	);
 	expect(view.container.textContent).toBe("list_events");
-	expect(view.container.querySelector("svg, img")).not.toBeNull();
+	expect(view.container.querySelector(".rounded-sm")).not.toBeNull();
 });
 
 test("a Claude server named like a hyphenated plugin with `_` is not that plugin", () => {
@@ -131,5 +131,5 @@ test("a Claude server named like a hyphenated plugin with `_` is not that plugin
 		"claude-acp",
 	);
 	expect(view.container.textContent).toBe("mcp__google_calendar__list_events");
-	expect(view.container.querySelector("svg, img")).toBeNull();
+	expect(view.container.querySelector(".rounded-sm")).toBeNull();
 });
